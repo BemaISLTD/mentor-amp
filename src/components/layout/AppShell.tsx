@@ -3,17 +3,17 @@ import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { Toast } from '../ui/Toast'
 
-export function AppShell({ children, title, description, eyebrow, actions, workflowPanel, topbarVariant = 'default', searchValue, onSearchChange, searchPlaceholder, modelName, modelVersion, className = '', onNavigate }: { children: ReactNode; title: string; description: string; eyebrow: ReactNode; actions?: ReactNode; workflowPanel?: ReactNode; topbarVariant?: 'default' | 'library' | 'model-workspace' | 'mentor' | 'admin'; searchValue?: string; onSearchChange?: (value: string) => void; searchPlaceholder?: string; modelName?: string; modelVersion?: string; className?: string; onNavigate?: (screen: string) => void }) {
+export function AppShell({ children, title, description, eyebrow, actions, workflowPanel, topbarVariant = 'default', contextLabel, showProductFilter = false, searchValue, onSearchChange, searchPlaceholder, className = '', onNavigate }: { children: ReactNode; title: string; description: string; eyebrow: ReactNode; actions?: ReactNode; workflowPanel?: ReactNode; topbarVariant?: 'default' | 'library' | 'model-workspace' | 'mentor' | 'admin'; contextLabel: string; showProductFilter?: boolean; searchValue?: string; onSearchChange?: (value: string) => void; searchPlaceholder?: string; className?: string; onNavigate?: (screen: string) => void }) {
   return <div className={`app-shell ${className}`}>
     <Sidebar onNavigate={onNavigate} />
     <main className={`main-content ${topbarVariant === 'library' ? 'model-library-shell' : ''} ${topbarVariant === 'model-workspace' ? 'model-workspace-shell' : ''} max-[760px]:ml-0 max-[760px]:px-3.5 max-[760px]:pt-3 max-[760px]:pb-7 max-[420px]:px-2.5`}>
       <Topbar
         variant={topbarVariant}
+        contextLabel={contextLabel}
+        showProductFilter={showProductFilter}
         searchValue={searchValue}
         onSearchChange={onSearchChange}
         searchPlaceholder={searchPlaceholder}
-        modelName={modelName}
-        modelVersion={modelVersion}
       />
       <div className="workspace-head max-[760px]:items-start max-[760px]:py-5 max-[760px]:pb-4">
         <div>

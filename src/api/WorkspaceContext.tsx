@@ -1,18 +1,20 @@
 import { createContext, useCallback, useContext, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Activity, AlertCircle, LoaderCircle, Plus } from 'lucide-react'
 import { useApi } from './ApiProvider'
+import { FALLBACK_PRODUCTS } from './products'
 import { canEditProjectSettings } from './permissions'
 import { useApiQuery } from './useApiQuery'
+import type { ApiProject, ProjectListResponse } from '../types/mentoramp-api'
 import './workspace-gate.css'
 
-export type WorkspaceProject = { id: string; name: string; description: string | null; created_at: string; updated_at: string }
-type ProjectsResponse = { projects: WorkspaceProject[]; total: number }
+export type WorkspaceProject = ApiProject
 type WorkspaceValue = {
   projects: WorkspaceProject[]
   project: WorkspaceProject | null
   projectId: string | null
   activeProduct: string
   setActiveProduct: (product: string) => void
+  products: string[]
   systemStatus: SystemStatus | null
   systemStatusError: Error | null
   systemStatusLoading: boolean
@@ -28,7 +30,7 @@ export type SystemStatus = {
   version: string
   app_env: string
   database: { status: string; latency_ms: number | null }
-  engine: { registered_functions: number; products: string[]; execution_backend: string; engine_version: string }
+  engine: { registered_functions: string[] | number; products: string[]; execution_backend: string; engine_version: string }
   time: string
 }
 const ACTIVE_PROJECT_KEY = 'mentor-amp-active-project'
@@ -38,9 +40,14 @@ const WorkspaceContext = createContext<WorkspaceValue | null>(null)
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const { request, user } = useApi()
   const canCreateProject = canEditProjectSettings(user?.roles ?? [])
-  const { data, error, loading, refetch } = useApiQuery<ProjectsResponse>('/v1/projects/')
+  const { data, error, loading, refetch } = useApiQuery<ProjectListResponse>('/v1/projects/')
   const systemQuery = useApiQuery<SystemStatus>('/v1/system/status')
   const projects = data?.projects ?? []
+  const discoveredProducts = systemQuery.data?.engine.products
+  const products = useMemo(
+    () => [...new Set([...FALLBACK_PRODUCTS, ...(discoveredProducts ?? [])])],
+    [discoveredProducts],
+  )
   const [selectedId, setSelectedId] = useState<string | null>(() => window.sessionStorage.getItem(ACTIVE_PROJECT_KEY))
   const [activeProduct, setActiveProductState] = useState(() => window.sessionStorage.getItem(ACTIVE_PRODUCT_KEY) ?? 'All')
   const project = projects.find(item => item.id === selectedId) ?? projects[0] ?? null
@@ -65,6 +72,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     projectId: project?.id ?? null,
     activeProduct,
     setActiveProduct,
+    products,
     systemStatus: systemQuery.data,
     systemStatusError: systemQuery.error,
     systemStatusLoading: systemQuery.loading,
@@ -73,7 +81,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     selectProject,
     createProject,
     refetchProjects: refetch,
-  }), [projects, project, activeProduct, setActiveProduct, systemQuery.data, systemQuery.error, systemQuery.loading, loading, error, selectProject, createProject, refetch])
+  }), [projects, project, activeProduct, setActiveProduct, products, systemQuery.data, systemQuery.error, systemQuery.loading, loading, error, selectProject, createProject, refetch])
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
 }
 

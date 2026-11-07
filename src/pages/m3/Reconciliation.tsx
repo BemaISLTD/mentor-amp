@@ -3,9 +3,10 @@ import { Check, CircleAlert, LoaderCircle, RefreshCw, ShieldCheck, X } from 'luc
 import { ApiError, useApi } from '../../api/ApiProvider'
 import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
-import { canReviewData } from '../../api/permissions'
+import { canApproveModels } from '../../api/permissions'
 import { useFocusTrap } from './useFocusTrap'
 import type { ApiUser } from '../../api/ApiProvider'
+import type { ReconcileRequest, ReconciliationDispositionRequest } from '../../types/mentoramp-api'
 import type { ExpectedResultSet, ReconciliationFailure, ReconciliationReport } from './types'
 
 type Props = { initialRunId?: string; navigate: (path: string) => void; user: ApiUser | null }
@@ -75,7 +76,7 @@ export function Reconciliation({ initialRunId, navigate, user }: Props) {
   const report = reportQuery.data
   const reportBenchmark = report ? benchmarks.find(item => item.id === report.expected_result_set_id) : undefined
   const reportsQuery = useApiQuery<{ reconciliations: ReconciliationReport[] }>(runId ? `/v1/runs/${runId}/reconciliations` : null)
-  const canDisposition = canReviewData(user?.roles ?? [])
+  const canDisposition = canApproveModels(user?.roles ?? [])
   const product = run?.model_version?.product_code
   const compatibleBenchmarks = useMemo(() => product ? benchmarks.filter(item => item.product_code.toLowerCase() === product.toLowerCase()) : benchmarks, [benchmarks, product])
   const selectedBenchmark = benchmarks.find(item => item.id === selectedBenchmarkId)
@@ -146,16 +147,17 @@ export function Reconciliation({ initialRunId, navigate, user }: Props) {
     if (!Number.isFinite(abs) || abs < 0 || !Number.isFinite(rel) || rel < 0) { setSubmitError('Tolerances must be finite, non-negative numbers.'); return }
     setSubmitting(true)
     try {
+      const payload: ReconcileRequest = {
+        expected_result_set_id: selectedBenchmarkId,
+        level,
+        abs_tol: abs,
+        rel_tol: rel,
+        variables: variables.trim() ? variables.split(',').map(item => item.trim()).filter(Boolean) : undefined,
+        policy_id: policyId.trim() || undefined,
+      }
       const result = await request<ReconciliationReport>(`/v1/runs/${runId}/reconcile`, {
         method: 'POST',
-        body: JSON.stringify({
-          expected_result_set_id: selectedBenchmarkId,
-          level,
-          abs_tol: abs,
-          rel_tol: rel,
-          variables: variables.trim() ? variables.split(',').map(item => item.trim()).filter(Boolean) : undefined,
-          policy_id: policyId.trim() || undefined,
-        }),
+        body: JSON.stringify(payload),
       })
       setReportId(result.id)
       reportsQuery.refetch()
@@ -180,9 +182,13 @@ export function Reconciliation({ initialRunId, navigate, user }: Props) {
     }
     setDispositionBusy(true)
     try {
+      const payload: ReconciliationDispositionRequest = {
+        disposition_status: disposition,
+        disposition_notes: cleanNotes || undefined,
+      }
       await request<ReconciliationReport>(`/v1/reconciliations/${report.id}/disposition`, {
         method: 'POST',
-        body: JSON.stringify({ disposition_status: disposition, disposition_notes: cleanNotes || undefined }),
+        body: JSON.stringify(payload),
       })
       setDispositionOpen(false)
       setNotes('')

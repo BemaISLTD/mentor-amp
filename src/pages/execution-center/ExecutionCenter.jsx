@@ -278,7 +278,7 @@ export function ExecutionCenter({ onNotify, onBackToRunSets, onRefresh, runSet }
             <span className="execution-eyebrow">Run Set · {runSet.id.slice(0, 14)}</span>
             <h2>{runSet.name} · {runSet.status}</h2>
             <p>Submitted {new Date(runSet.submittedAt).toLocaleString()} · {runSet.runs.length} individual runs</p>
-            <span className="execution-mock-indicator">Live backend · run status refreshes every 2.5 seconds; events every 3 seconds</span>
+            <span className="execution-mock-indicator">Live backend · active runs and step lineage refresh every 2 seconds</span>
           </div>
           <button className="execution-back-button" onClick={onBackToRunSets ?? (() => setActiveScreen('Runs'))}>
             <ArrowLeft size={16} />Back to Run Set Library
@@ -318,6 +318,15 @@ export function ExecutionCenter({ onNotify, onBackToRunSets, onRefresh, runSet }
                       <b>{normalizeRunStatus(run.status) === 'pending' && run.progress.total === 0 ? 'Waiting for worker' : `${run.progress.done.toLocaleString()} / ${run.progress.total.toLocaleString()} ${run.progress.unit} · ${run.progress.percent}%`}</b>
                       {run.progress.eta_seconds != null && <small>ETA {Math.ceil(run.progress.eta_seconds / 60)} min</small>}
                     </div>
+                    {run.activityErrors?.length > 0 && <div className="execution-evidence-errors" role="alert">{run.activityErrors.map(error => <p key={error}>{error}</p>)}</div>}
+                    {run.steps?.length > 0 && <section className="execution-evidence-section" aria-label={`Execution steps for ${run.id}`}>
+                      <h4>Execution steps ({run.steps.length})</h4>
+                      {run.steps.map(step => <article className="execution-evidence-record" key={step.id}>
+                        <b>{step.sequence}. {step.name} · {labelForRunStatus(step.status)}</b>
+                        <span>{step.progress_done ?? 0} / {step.progress_total ?? 0}{step.started_at ? ` · started ${step.started_at}` : ''}{step.completed_at ? ` · completed ${step.completed_at}` : ''}</span>
+                        {step.error_message && <p role="alert">{step.error_code ? `${step.error_code}: ` : ''}{step.error_message}</p>}
+                      </article>)}
+                    </section>}
                     {evidence?.runId === run.id && <RunEvidencePanel evidence={evidence} onClose={() => setEvidence(null)} />}
                     <details className="execution-runset-events">
                       <summary><FileText size={14} />Events and logs ({run.events.length})</summary>
@@ -515,7 +524,7 @@ function ExecutionProfile({ status, runSetName = 'GAAP Reserve Pack', startedAt 
         {live ? <>
           <div><dt>Submitted</dt><dd>{startedAt}</dd></div>
           <div><dt>Source</dt><dd>Backend API</dd></div>
-          <div><dt>Refresh</dt><dd>2.5s status · 3s events</dd></div>
+          <div><dt>Refresh</dt><dd>2s while runs are active</dd></div>
         </> : <>
           <div><dt>Priority</dt><dd>Standard</dd></div>
           <div><dt>Host runtime</dt><dd>8 hours</dd></div>

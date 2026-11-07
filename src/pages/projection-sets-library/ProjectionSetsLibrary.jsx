@@ -18,7 +18,7 @@ import {
 } from 'lucide-react'
 import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
-import { canImportData, canSubmitRuns } from '../../api/permissions'
+import { canSubmitRuns, canWriteRegistries } from '../../api/permissions'
 import { useApi } from '../../api/ApiProvider'
 import { RunSetSubmissionDialog } from '../run-set-workflow/RunSetWorkflow'
 import { ProjectionSetCreateDialog } from './ProjectionSetCreateDialog'
@@ -29,7 +29,7 @@ const EMPTY_PROJECTION_SETS = []
 export function ProjectionSetsLibrary({ onNotify, startCreate = false, onCreateOpened, onSetupStarted, onSetupFinished, onNavigateToInput, onNavigateToScenario }) {
   const { projectId, activeProduct } = useWorkspace()
   const { user } = useApi()
-  const canCreateProjectionSet = canImportData(user?.roles ?? [])
+  const canCreateProjectionSet = canWriteRegistries(user?.roles ?? [])
   const canCreateRunSet = canSubmitRuns(user?.roles ?? [])
   const projectionQuery = useApiQuery(projectId ? `/v1/projects/${projectId}/projection-sets` : null)
   const consumersQuery = useApiQuery(projectId ? `/v1/projects/${projectId}/run-sets` : null, 10000)
@@ -239,7 +239,7 @@ function ProjectionPreview({ type }) {
   return (
     <div className="projection-preview-card">
       <span>Output Preview</span>
-      <div className="projection-preview-bars" aria-label="Rising liability reserve output">
+      <div className="projection-preview-bars" role="img" aria-label="Rising liability reserve output">
         {[16, 22, 29, 36, 45, 54, 64, 75, 88].map((height, index) => <i key={index} style={{ height: `${height}%` }} />)}
       </div>
       <small>Liability reserves</small>

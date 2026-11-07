@@ -154,12 +154,15 @@ export function ReportsCompleted({ onNotify }) {
         <RecentExports reports={reports} loading={runsQuery.loading} onSelect={selectReport} onNotify={onNotify} />
       </section>
 
+      <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="note">
+        This workspace lists persisted run outputs and backend CSV exports only. Governed report publication, rollforwards, derived datasets, and valuation runs require public backend workflows that are not available in the reviewed API.
+      </p>
       {runsQuery.error && <p className="report-empty-state" role="alert">Could not load backend runs: {runsQuery.error.message}</p>}
       <div className="report-toolbar flex items-center gap-2.5 rounded-[7px] bg-white p-2.5 max-[760px]:flex-wrap">
         <label className="report-search flex min-w-0 flex-1 items-center gap-2.5"><Search size={17} /><span className="sr-only">Search reports</span><input onChange={(event) => setQuery(event.target.value)} placeholder="Search reports, definitions, models..." value={query} />{query && <button aria-label="Clear search" onClick={() => setQuery('')}><X size={14} /></button>}</label>
         <button className={`report-filter-button ${filtersOpen ? 'report-control-active' : ''}`} onClick={() => setFiltersOpen((current) => !current)}><Filter size={16} />Filters</button>
         <button className="report-view-button" onClick={() => unavailable('Alternate report views')}><span>☷</span>View</button>
-        <button className="report-new-button" onClick={() => unavailable('Report-definition creation')}><Plus size={18} />New report definition</button>
+        <button className="report-new-button" disabled title="Governed report creation is not exposed by the current public API."><Plus size={18} />Report definition unavailable</button>
       </div>
       {filtersOpen && <div className="report-filter-panel flex items-center gap-3 rounded-lg border bg-white px-4 py-3"><label>Status<select onChange={(event) => setStatusFilter(event.target.value)} value={statusFilter}><option>All statuses</option><option>Completed</option><option>Failed</option><option>Partial success</option><option>Running</option><option>Pending</option></select></label><button onClick={() => setStatusFilter('All statuses')}>Clear filters</button></div>}
       <nav className="report-tabs flex items-center gap-7 overflow-x-auto" aria-label="Report views">{reportTabs.map((tab) => <button className={activeTab === tab ? 'report-tab-active' : ''} key={tab} onClick={() => setActiveTab(tab)}>{tab}</button>)}</nav>

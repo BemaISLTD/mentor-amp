@@ -8,16 +8,15 @@ import { useApi } from '../../api/ApiProvider'
 import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
 import { canEditProjectSettings } from '../../api/permissions'
+import type { AuditLogListResponse } from '../../types/mentoramp-api'
 import './admin-settings.css'
 
 type SettingSection = 'Workspace overview' | 'Members & permissions' | 'Compute resources' | 'Integrations' | 'Project defaults' | 'Audit history'
 type Member = { user_id: string; email: string | null; full_name: string | null; role: string; created_at: string }
 type MembersResponse = { members: Member[]; total: number }
 type SystemStatus = { status: string; app: string; version: string; app_env: string; database: { status: string; latency_ms: number | null }; engine: { registered_functions: number; products: string[]; execution_backend: string; engine_version: string }; time: string }
-type AuditEntry = { id: number; actor_user_id: string | null; action: string; entity_type: string; entity_id: string; before_state: Record<string, unknown> | null; after_state: Record<string, unknown> | null; context: Record<string, unknown> | null; created_at: string }
 type UserEntry = { id: string; email: string; full_name: string; roles: string[]; is_active: boolean; created_at: string }
 type UsersResponse = UserEntry[] | { users?: UserEntry[]; items?: UserEntry[] }
-type AuditResponse = { entries: AuditEntry[]; total: number; limit: number; offset: number }
 type PlatformRole = 'admin' | 'actuary' | 'model_developer' | 'reviewer' | 'read_only'
 
 const sections: { title: SettingSection; icon: typeof Settings2 }[] = [
@@ -45,7 +44,7 @@ export function AdminSettings({ onNotify }: { onNotify: (message: string) => voi
   const auditPath = isAdmin
     ? `/v1/audit-logs/?limit=10&offset=${auditOffset}${auditEntity.trim() ? `&entity_type=${encodeURIComponent(auditEntity.trim())}` : ''}${auditActor.trim() ? `&actor_user_id=${encodeURIComponent(auditActor.trim())}` : ''}`
     : null
-  const auditQuery = useApiQuery<AuditResponse>(auditPath)
+  const auditQuery = useApiQuery<AuditLogListResponse>(auditPath)
   const liveProject = projectQuery.data ?? project
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')

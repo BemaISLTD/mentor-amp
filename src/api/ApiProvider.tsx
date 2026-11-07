@@ -1,14 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import type { ApiErrorEnvelope, ApiUser } from '../types/mentoramp-api'
+export type { ApiUser } from '../types/mentoramp-api'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8001/').replace(/\/+$/, '')
 const TOKEN_KEY = 'mentor-amp-access-token'
-
-export type ApiUser = {
-  id: string
-  email: string
-  full_name: string
-  roles: string[]
-}
 
 export class ApiError extends Error {
   readonly status: number
@@ -30,30 +25,24 @@ type ApiContextValue = {
   authError: string | null
   request: <T>(path: string, init?: RequestInit) => Promise<T>
   signIn: (email: string, password: string) => Promise<void>
-  signOut: () => void
+  signOut: (reason?: string) => void
 }
 
 const ApiContext = createContext<ApiContextValue | null>(null)
 
 function errorMessage(body: unknown, status: number): { message: string; code?: string } {
   if (body && typeof body === 'object') {
-    const payload = body as { detail?: unknown; error?: { message?: unknown; code?: unknown }; code?: unknown; message?: unknown }
+    const payload = body as ApiErrorEnvelope
     const detail = payload.error ?? payload.detail
     if (detail && typeof detail === 'object') {
-      const error = detail as { message?: unknown; code?: unknown; details?: unknown }
-      const message = typeof error.message === 'string'
-        ? error.message
-        : typeof payload.message === 'string'
-          ? payload.message
-          : JSON.stringify(error.details ?? detail)
-      const code = typeof error.code === 'string'
-        ? error.code
-        : typeof payload.code === 'string'
-          ? payload.code
-          : undefined
+      const message = detail.message
+        ?? payload.message
+        ?? JSON.stringify(detail.details ?? detail)
+      const code = detail.code ?? payload.code
       return { message, code }
     }
     if (typeof detail === 'string') return { message: detail, code: typeof payload.code === 'string' ? payload.code : undefined }
+    if (typeof payload.message === 'string') return { message: payload.message, code: payload.code }
   }
   if (status === 403) {
     return { message: 'You do not have permission to perform this action. Contact a project administrator if you need access.' }
@@ -66,6 +55,14 @@ export function ApiProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<ApiUser | null>(null)
   const [authState, setAuthState] = useState<ApiContextValue['authState']>('checking')
   const [authError, setAuthError] = useState<string | null>(null)
+
+  const signOut = useCallback((reason?: string) => {
+    window.sessionStorage.removeItem(TOKEN_KEY)
+    setToken(null)
+    setUser(null)
+    setAuthError(reason ?? null)
+    setAuthState('unauthenticated')
+  }, [])
 
   const request = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
     const headers = new Headers(init.headers)
@@ -83,21 +80,21 @@ export function ApiProvider({ children }: { children: ReactNode }) {
     if (response.status === 204) return undefined as T
     const payload: unknown = await response.json().catch(() => null)
     if (!response.ok) {
+      if (response.status === 401) {
+        signOut(token ? 'Your session expired or is no longer valid. Sign in again to continue.' : undefined)
+      }
       const details = errorMessage(payload, response.status)
       throw new ApiError(details.message, response.status, details.code)
     }
     return payload as T
-  }, [token])
-
-  const signOut = useCallback(() => {
-    window.sessionStorage.removeItem(TOKEN_KEY)
-    setToken(null)
-    setUser(null)
-    setAuthError(null)
-    setAuthState('unauthenticated')
-  }, [])
+  }, [signOut, token])
 
   useEffect(() => {
+    if (!token) {
+      setUser(null)
+      setAuthState('unauthenticated')
+      return
+    }
     const controller = new AbortController()
     setAuthState('checking')
     request<ApiUser>('/v1/auth/me', { signal: controller.signal })
@@ -108,16 +105,13 @@ export function ApiProvider({ children }: { children: ReactNode }) {
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
-        if (error instanceof ApiError && error.status === 401) {
-          signOut()
-          return
-        }
+        if (error instanceof ApiError && error.status === 401) return
         setUser(null)
         setAuthError(error instanceof Error ? error.message : 'Could not check backend authentication.')
         setAuthState('unavailable')
       })
     return () => controller.abort()
-  }, [request, signOut])
+  }, [request, signOut, token])
 
   const signIn = useCallback(async (email: string, password: string) => {
     const form = new URLSearchParams({ username: email, password })

@@ -1,10 +1,21 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Clock3, FileText, Play, RefreshCw, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { useApp } from '../../context/useApp'
+import { useFocusTrap } from '../../components/ui/useFocusTrap'
 import { useApi } from '../../api/ApiProvider'
 import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
 import { canSubmitRuns } from '../../api/permissions'
+import type {
+  ApiProjectionSet as ApiProjectionSetSummary,
+  RunEventsResponse,
+  RunPreflightResponse,
+  RunSetDetailResponse,
+  RunSetListResponse,
+  RunSetSubmissionRequest,
+  RunSetSubmissionResponse,
+  RunStepsResponse,
+} from '../../types/mentoramp-api'
 import { ExecutionCenter } from '../execution-center/ExecutionCenter'
 import './run-set-workflow.css'
 
@@ -19,14 +30,31 @@ type ProjectionSet = {
   traceScope?: string[]
 }
 
-type ApiProjectionSet = { id: string; project_id?: string; name: string; status: string; scenarios?: { id: string; name: string }[]; validation?: { checks?: { code: string; status: string }[] } }
 type ProjectOptionsState<T> = { projectId: string; items: T[]; loading: boolean; error: Error | null }
 type CheckResult = { name: string; passed: boolean; detail: string; warning?: boolean }
 type PreflightResult = { ok: boolean; checks: { group: string; items: CheckResult[] }[]; plannedRuns: { projectionSetId: string; projectionSetName: string; scenarioId: string; scenarioName: string }[]; problems: string[] }
 
 const statusClass = (status: string) => status.toLowerCase().replaceAll(' ', '-')
+const activeRunStatuses = new Set(['pending', 'queued', 'validating', 'running', 'aggregating'])
+
+function hasActiveRuns(runSet: RunSetDetailResponse | null) {
+  return Boolean(runSet && (
+    activeRunStatuses.has(runSet.status.toLowerCase())
+    || runSet.runs?.some(run => activeRunStatuses.has(run.status.toLowerCase()))
+  ))
+}
+
+function pollActiveRunSet(runSet: RunSetDetailResponse | null) {
+  return !runSet || hasActiveRuns(runSet) ? 2000 : 0
+}
+
+function pollRunSetList(response: RunSetListResponse | null) {
+  return !response || response.run_sets.some(runSet => activeRunStatuses.has(runSet.status.toLowerCase())) ? 2000 : 0
+}
 
 export function RunSetSubmissionDialog({ projectionSets, initialProjectionSetId, onClose }: { projectionSets: ProjectionSet[]; initialProjectionSetId?: string; onClose: () => void }) {
+  const dialogRef = useRef<HTMLElement | null>(null)
+  useFocusTrap(dialogRef, true)
   const { setActiveScreen, setActiveExecutionRunSetId } = useApp()
   const { request, user } = useApi()
   const { projects, projectId: workspaceProjectId } = useWorkspace()
@@ -45,6 +73,14 @@ export function RunSetSubmissionDialog({ projectionSets, initialProjectionSetId,
   const [scenarioOptions, setScenarioOptions] = useState<ProjectOptionsState<{ id: string; name: string; status: string }>>({ projectId: '', items: [], loading: false, error: null })
 
   useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !preflighting && !submitting) onClose()
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [onClose, preflighting, submitting])
+
+  useEffect(() => {
     if (!projectId) {
       setProjectSetOptions({ projectId: '', items: [], loading: false, error: null })
       return
@@ -52,7 +88,7 @@ export function RunSetSubmissionDialog({ projectionSets, initialProjectionSetId,
     const controller = new AbortController()
     let active = true
     setProjectSetOptions({ projectId, items: [], loading: true, error: null })
-    request<{ projection_sets: ApiProjectionSet[] }>(`/v1/projects/${projectId}/projection-sets`, { signal: controller.signal })
+    request<{ projection_sets: ApiProjectionSetSummary[] }>(`/v1/projects/${projectId}/projection-sets`, { signal: controller.signal })
       .then(result => {
         if (!active) return
         const items = (result.projection_sets ?? []).map(item => ({
@@ -108,7 +144,7 @@ export function RunSetSubmissionDialog({ projectionSets, initialProjectionSetId,
     setPreflight(null)
   }
 
-  const requestPreview = {
+  const requestPreview: RunSetSubmissionRequest = {
     project_id: projectId,
     projection_set_ids: selectedSetIds,
     scenario_ids: overrideScenarios ? selectedScenarioIds : [],
@@ -120,7 +156,7 @@ export function RunSetSubmissionDialog({ projectionSets, initialProjectionSetId,
     if (!canPreflight || projectSetsLoading || (overrideScenarios && (scenarioLoading || scenarioError)) || preflighting) return
     setPreflighting(true)
     try {
-      const result = await request<{ ok: boolean; checks?: { label: string; status: string; message: string }[]; planned_runs?: { projection_set_id: string; scenario_id: string; name: string; ok: boolean; problems: string[] }[]; problems?: string[] }>('/v1/run-sets/preflight', { method: 'POST', body: JSON.stringify(requestPreview) })
+      const result = await request<RunPreflightResponse>('/v1/run-sets/preflight', { method: 'POST', body: JSON.stringify(requestPreview) })
       const backendRuns = result.planned_runs ?? []
       const plannedRuns = backendRuns.map(run => ({
         projectionSetId: run.projection_set_id,
@@ -141,7 +177,7 @@ export function RunSetSubmissionDialog({ projectionSets, initialProjectionSetId,
     if (!preflight?.ok || submitting) return
     setSubmitting(true)
     try {
-      const created = await request<{ run_set: { id: string } }>('/v1/run-sets', {
+      const created = await request<RunSetSubmissionResponse>('/v1/run-sets', {
         method: 'POST', body: JSON.stringify(requestPreview),
       })
       setActiveExecutionRunSetId(created.run_set.id)
@@ -155,7 +191,7 @@ export function RunSetSubmissionDialog({ projectionSets, initialProjectionSetId,
   }
 
   return <div className="run-set-backdrop" onClick={onClose}>
-    <section className="run-set-dialog" role="dialog" aria-modal="true" aria-labelledby="run-set-title" onClick={event => event.stopPropagation()}>
+    <section ref={dialogRef} className="run-set-dialog" role="dialog" aria-modal="true" aria-labelledby="run-set-title" onClick={event => event.stopPropagation()}>
       <header className="run-set-dialog-header">
         <div><span className="run-set-eyebrow">SUBMISSION</span><h2 id="run-set-title">Create Run Set</h2><p>Select Projection Sets to submit. Each set is paired with its saved scenarios unless you provide overrides.</p></div>
         <button aria-label="Close Run Set dialog" onClick={onClose}><X size={18} /></button>
@@ -214,33 +250,56 @@ export function RunSetWorkflow({ onNotify }: { onNotify: (message: string) => vo
   const { projectId, project } = useWorkspace()
   const { request, user } = useApi()
   const canSubmit = canSubmitRuns(user?.roles ?? [])
-  const listQuery = useApiQuery<{ run_sets: any[]; stats: { run_set_count: number; active_run_count: number; needs_recovery_run_count: number } }>(projectId ? `/v1/projects/${projectId}/run-sets?limit=100` : null, 4000)
+  const listQuery = useApiQuery<RunSetListResponse>(projectId ? `/v1/projects/${projectId}/run-sets?limit=100` : null, pollRunSetList)
   const runSets = listQuery.data?.run_sets ?? []
   const [selectedRunSetId, setSelectedRunSetId] = useState(activeExecutionRunSetId ?? '')
   const [executionOpen, setExecutionOpen] = useState(Boolean(activeExecutionRunSetId))
   const selected = runSets.find(item => item.id === selectedRunSetId) ?? runSets[0]
   const detailId = activeExecutionRunSetId || selected?.id || ''
-  const detailQuery = useApiQuery<any>(detailId ? `/v1/run-sets/${detailId}` : null, 2500)
-  const runIds = (detailQuery.data?.runs ?? []).map((run: any) => run.id).filter(Boolean).join(',')
-  const [eventsByRun, setEventsByRun] = useState<Record<string, any[]>>({})
+  const detailQuery = useApiQuery<RunSetDetailResponse>(detailId ? `/v1/run-sets/${detailId}` : null, pollActiveRunSet)
+  const runIds = (detailQuery.data?.runs ?? []).map(run => run.id).filter(Boolean).join(',')
+  const [eventsByRun, setEventsByRun] = useState<Record<string, RunEventsResponse['events']>>({})
+  const [stepsByRun, setStepsByRun] = useState<Record<string, RunStepsResponse['steps']>>({})
+  const [activityErrors, setActivityErrors] = useState<Record<string, string[]>>({})
+  const shouldPollRunActivity = hasActiveRuns(detailQuery.data)
 
   useEffect(() => {
     if (!runIds) return
     let active = true
-    const ids: string[] = runIds.split(',')
+    let timer: number | undefined
+    const controller = new AbortController()
+    const ids = runIds.split(',')
     const loadEvents = async () => {
       const values = await Promise.all(ids.map(async id => {
-        try {
-          const result = await request<{ events: any[] }>(`/v1/runs/${id}/events`)
-          return [id, result.events ?? []] as const
-        } catch { return [id, []] as const }
+        const [eventsResult, stepsResult] = await Promise.allSettled([
+          request<RunEventsResponse>(`/v1/runs/${id}/events`, { signal: controller.signal }),
+          request<RunStepsResponse>(`/v1/runs/${id}/steps`, { signal: controller.signal }),
+        ])
+        return {
+          id,
+          events: eventsResult.status === 'fulfilled' ? eventsResult.value.events ?? [] : null,
+          steps: stepsResult.status === 'fulfilled' ? stepsResult.value.steps ?? [] : null,
+          errors: [
+            ...(eventsResult.status === 'rejected' ? [`Events: ${eventsResult.reason instanceof Error ? eventsResult.reason.message : 'Could not load run events.'}`] : []),
+            ...(stepsResult.status === 'rejected' ? [`Steps: ${stepsResult.reason instanceof Error ? stepsResult.reason.message : 'Could not load run steps.'}`] : []),
+          ],
+        }
       }))
-      if (active) setEventsByRun(Object.fromEntries(values))
+      if (!active) return
+      const eventEntries = values.flatMap(value => value.events === null ? [] : [{ id: value.id, events: value.events }])
+      const stepEntries = values.flatMap(value => value.steps === null ? [] : [{ id: value.id, steps: value.steps }])
+      setEventsByRun(current => ({ ...current, ...Object.fromEntries(eventEntries.map(value => [value.id, value.events])) }))
+      setStepsByRun(current => ({ ...current, ...Object.fromEntries(stepEntries.map(value => [value.id, value.steps])) }))
+      setActivityErrors(current => ({ ...current, ...Object.fromEntries(values.map(value => [value.id, value.errors])) }))
+      if (shouldPollRunActivity) timer = window.setTimeout(() => { void loadEvents() }, 2000)
     }
     void loadEvents()
-    const timer = window.setInterval(loadEvents, 3000)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [request, runIds])
+    return () => {
+      active = false
+      controller.abort()
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [request, runIds, shouldPollRunActivity])
 
   useEffect(() => {
     if (activeExecutionRunSetId) { setSelectedRunSetId(activeExecutionRunSetId); setExecutionOpen(true) }
@@ -248,7 +307,7 @@ export function RunSetWorkflow({ onNotify }: { onNotify: (message: string) => vo
 
   const statusLabel = (value: string) => ({ success: 'Completed', partial_success: 'Partial success', failed: 'Failed', running: 'Running', pending: 'Pending', queued: 'Queued', cancelled: 'Cancelled' }[value] ?? value)
   const detail = detailQuery.data
-  const mappedRuns = (detail?.runs ?? []).map((run: any) => {
+  const mappedRuns = (detail?.runs ?? []).map(run => {
     const progress = run.progress ?? {}
     const done = Number(progress.done ?? 0)
     const total = Number(progress.total ?? 0)
@@ -265,6 +324,8 @@ export function RunSetWorkflow({ onNotify }: { onNotify: (message: string) => vo
       status: statusLabel(run.status),
       progress: { ...progress, done, total, percent: Number(progress.percent ?? (total ? Math.round(done / total * 100) : 0)), unit: progress.unit || 'policies' },
       events: (eventsByRun[run.id] ?? []).map(event => ({ id: event.id, timestamp: event.timestamp ?? event.created_at, level: event.level || 'info', step: event.step || event.type || 'event', message: event.message || '' })),
+      steps: stepsByRun[run.id] ?? [],
+      activityErrors: activityErrors[run.id] ?? [],
     }
   })
   const executionRecord = detail ? {

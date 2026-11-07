@@ -49,6 +49,21 @@
 .status-validated,.status-approved,.status-published { background: #e7f8df; color: #267421; }.status-rejected,.status-invalid,.status-failed { background: #fff0f0; color: #ae4d4d; }.status-pending_review,.status-committed { background: #fff5dc; color: #9b6d17; }
 .data-manager-link-button { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; border: 0; background: transparent; color: #3576c1; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .data-manager-permission-note { display: flex; align-items: center; gap: 7px; margin: 11px 0 0; color: #8a6c38; font-size: 10px; }
+.data-manager-schema-note { grid-column: 1 / -1; align-items: flex-start; flex-direction: column; min-width: 0; gap: 7px; line-height: 1.5; }
+.data-manager-schema-note p { margin: 0; }
+.data-manager-schema-note small { color: #718097; line-height: 1.5; }
+.data-manager-schema-columns { display: flex; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+.data-manager-schema-columns code,.data-manager-schema-note > p code { overflow-wrap: anywhere; border-radius: 4px; padding: 2px 4px; background: #f0f3f5; color: #42526b; }
+.data-manager-product-checks { margin-top: 12px; border: 1px solid #dce7d7; border-radius: 8px; padding: 11px 12px; background: #f8fcf6; }
+.data-manager-product-checks.has-findings { border-color: #f0d7b4; background: #fffaf1; }
+.data-manager-product-checks > div:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.data-manager-product-checks h3 { margin: 0; color: #263b32; font-size: 12px; }
+.data-manager-product-checks > div:first-child span,.data-manager-product-checks > p { color: #748197; font-size: 10px; }
+.data-manager-product-checks > p { margin: 5px 0 0; line-height: 1.45; }
+.data-manager-product-checks ul { display: grid; gap: 6px; margin: 9px 0 0; padding: 0; list-style: none; }
+.data-manager-product-checks li { display: flex; flex-direction: column; gap: 2px; border-left: 2px solid #dfa44d; padding-left: 8px; color: #805a24; font-size: 10px; line-height: 1.45; }
+.data-manager-product-checks li b { color: #694818; }
+.data-manager-product-checks-ok { margin-top: 8px; color: #397b32; font-size: 10px; }
 .data-manager-primary-button,.data-manager-secondary-button,.data-manager-danger-button { display: inline-flex; min-height: 36px; align-items: center; justify-content: center; gap: 8px; border: 1px solid #a5e477; border-radius: 7px; padding: 0 13px; background: #b5f783; color: #193218; font-size: 11px; font-weight: 800; white-space: nowrap; }
 .data-manager-primary-button:hover:not(:disabled) { background: #a5ed6e; }.data-manager-secondary-button { border-color: #d7e0e8; background: #fff; color: #32415f; }.data-manager-secondary-button:hover:not(:disabled) { background: #f7f9fb; }.data-manager-danger-button { border-color: #efc6c6; background: #fff8f8; color: #ad4b4b; }.data-manager-danger-button:hover:not(:disabled) { background: #fff0f0; }
 .data-manager-primary-button:disabled,.data-manager-secondary-button:disabled,.data-manager-danger-button:disabled { cursor: not-allowed; opacity: .48; }

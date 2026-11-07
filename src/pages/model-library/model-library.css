@@ -495,4 +495,301 @@
   color: #82909e;
   font-size: 10px;
 }
+
+.model-create-button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid #a6e900;
+  border-radius: 11px;
+  padding: 0 15px 0 10px;
+  background: #b4fa18;
+  box-shadow: 0 3px 8px rgb(75 120 0 / 12%);
+  color: #1b2b0b;
+  font-size: 12px;
+  font-weight: 750;
+  transition: background 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+
+.model-create-button:hover {
+  transform: translateY(-1px);
+  background: #a9ed08;
+  box-shadow: 0 5px 12px rgb(75 120 0 / 18%);
+}
+
+.model-create-button:focus-visible,
+.model-create-close:focus-visible,
+.model-create-cancel:focus-visible,
+.model-create-submit:focus-visible {
+  outline: 3px solid rgb(63 116 19 / 28%);
+  outline-offset: 2px;
+}
+
+.model-create-button > svg:first-child {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  padding: 4px;
+  border-radius: 7px;
+  background: rgb(36 67 5 / 9%);
+}
+
+.model-create-arrow {
+  margin-left: 2px;
+  opacity: .7;
+  transition: transform 150ms ease;
+}
+
+.model-create-button:hover .model-create-arrow {
+  transform: translateX(2px);
+}
+
+.model-create-overlay {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  display: grid;
+  overflow-y: auto;
+  place-items: center;
+  padding: 24px;
+  background: rgb(13 24 40 / 54%);
+  backdrop-filter: blur(4px);
+}
+
+.model-create-dialog {
+  display: flex;
+  width: min(100%, 560px);
+  max-height: min(90vh, 760px);
+  flex-direction: column;
+  gap: 20px;
+  overflow-y: auto;
+  border: 1px solid rgb(224 231 235 / 90%);
+  border-radius: 18px;
+  padding: 26px;
+  background: #fff;
+  box-shadow: 0 24px 70px rgb(6 18 32 / 28%);
+}
+
+.model-create-dialog:focus {
+  outline: none;
+}
+
+.model-create-dialog-header {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 34px;
+  align-items: start;
+  gap: 14px;
+}
+
+.model-create-dialog-icon {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border: 1px solid #e1edce;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #f3fae9, #eaf5dd);
+  color: #3a6214;
+}
+
+.model-create-eyebrow {
+  color: #536d2a;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .12em;
+}
+
+.model-create-dialog-header h2 {
+  margin: 5px 0 0;
+  color: #111d33;
+  font-size: 24px;
+  letter-spacing: -.04em;
+}
+
+.model-create-dialog-header p {
+  max-width: 390px;
+  margin: 7px 0 0;
+  color: #69778a;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.model-create-close {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid #e2e8eb;
+  border-radius: 9px;
+  background: #fff;
+  color: #637187;
+}
+
+.model-create-close:hover:not(:disabled) {
+  background: #f5f7f8;
+  color: #1b293e;
+}
+
+.model-create-next-step {
+  display: flex;
+  min-height: 48px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  border: 1px solid #e5edd8;
+  border-radius: 10px;
+  padding: 10px 13px;
+  background: #f7faF2;
+  color: #485a37;
+  font-size: 11px;
+}
+
+.model-create-next-step span {
+  color: #5d694b;
+}
+
+.model-create-next-step b {
+  color: #344921;
+  font-size: 11px;
+}
+
+.model-create-fields {
+  display: grid;
+  gap: 17px;
+}
+
+.model-create-fields label {
+  display: grid;
+  gap: 7px;
+  color: #273750;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.model-create-fields label > span {
+  margin-left: 4px;
+  color: #687486;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.model-create-fields input,
+.model-create-fields select,
+.model-create-fields textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #d5dee4;
+  border-radius: 9px;
+  padding: 11px 12px;
+  background: #fff;
+  color: #18263c;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 450;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.model-create-fields input,
+.model-create-fields select {
+  min-height: 44px;
+}
+
+.model-create-fields textarea {
+  min-height: 88px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.model-create-fields input::placeholder,
+.model-create-fields textarea::placeholder {
+  color: #9aa5b2;
+}
+
+.model-create-fields input:focus,
+.model-create-fields select:focus,
+.model-create-fields textarea:focus {
+  border-color: #85b849;
+  box-shadow: 0 0 0 3px rgb(133 184 73 / 16%);
+}
+
+.model-create-fields label > small {
+  color: #667386;
+  font-size: 10px;
+  font-weight: 450;
+  line-height: 1.4;
+}
+
+.model-create-error {
+  margin: -6px 0 0;
+  border: 1px solid #f1d0cc;
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: #fff7f6;
+  color: #a53227;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.model-create-dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  border-top: 1px solid #edf0f2;
+  padding-top: 17px;
+}
+
+.model-create-cancel,
+.model-create-submit {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border-radius: 9px;
+  padding: 0 16px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.model-create-cancel {
+  border: 1px solid #d9e1e6;
+  background: #fff;
+  color: #45546a;
+}
+
+.model-create-cancel:hover:not(:disabled) {
+  background: #f6f8f9;
+}
+
+.model-create-submit {
+  min-width: 154px;
+  border: 1px solid #a6e900;
+  background: #b4fa18;
+  color: #1b2b0b;
+}
+
+.model-create-submit:hover:not(:disabled) {
+  background: #a9ed08;
+}
+
+.model-create-submit:disabled,
+.model-create-cancel:disabled,
+.model-create-close:disabled {
+  cursor: not-allowed;
+  opacity: .58;
+}
+
+@media (max-width: 540px) {
+  .model-create-overlay { align-items: end; padding: 12px; }
+  .model-create-dialog { max-height: 92vh; gap: 17px; border-radius: 16px; padding: 20px; }
+  .model-create-dialog-header { grid-template-columns: 40px minmax(0,1fr) 32px; gap: 10px; }
+  .model-create-dialog-icon { width: 40px; height: 40px; border-radius: 11px; }
+  .model-create-dialog-header h2 { font-size: 21px; }
+  .model-create-dialog-header p { font-size: 11px; }
+  .model-create-fields { gap: 14px; }
+  .model-create-dialog-footer { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.3fr); }
+  .model-create-cancel,.model-create-submit { min-width: 0; padding: 0 10px; }
+}
 }

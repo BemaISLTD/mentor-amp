@@ -25,6 +25,7 @@ import { canImportData } from '../../api/permissions'
 import './input-library.css'
 
 const EMPTY_INPUTS = []
+const EMPTY_MAPPINGS = []
 const inputTabs = [
   'Input Library',
   'Mappings',
@@ -41,8 +42,10 @@ export function InputLibrary({ onNotify, onNavigate, onOpenInforceImport }) {
   const { user } = useApi()
   const uploadAllowed = canImportData(user?.roles ?? [])
   const inputsQuery = useApiQuery(projectId ? `/v1/projects/${projectId}/inputs` : null)
+  const mappingsQuery = useApiQuery(projectId ? `/v1/projects/${projectId}/input-mappings` : null)
   const issuesQuery = useApiQuery(projectId ? `/v1/projects/${projectId}/validation-issues` : null)
   const apiInputs = inputsQuery.data?.inputs ?? EMPTY_INPUTS
+  const apiMappings = mappingsQuery.data?.mappings ?? EMPTY_MAPPINGS
   const inputRecords = useMemo(() => apiInputs.map((item) => {
     const updated = item.updated_at ? new Date(item.updated_at) : null
     return {
@@ -80,7 +83,6 @@ export function InputLibrary({ onNotify, onNavigate, onOpenInforceImport }) {
     return inputRecords.filter((record) => {
       const matchesTab =
         activeTab === 'Input Library' ||
-        activeTab === 'Mappings' ||
         activeTab === 'Validation Center' ||
         record.category === activeTab || record.categoryLabel === activeTab
       const matchesStatus =
@@ -91,6 +93,13 @@ export function InputLibrary({ onNotify, onNavigate, onOpenInforceImport }) {
       return matchesTab && matchesStatus && needsReview && searchText.includes(normalizedQuery)
     })
   }, [activeTab, query, statusFilter, inputRecords])
+  const visibleMappings = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase()
+    return apiMappings
+      .filter(mapping => statusFilter === 'All statuses' || mapping.status === statusFilter)
+      .filter(mapping => `${mapping.source_field} ${mapping.target_variable} ${mapping.transformation} ${mapping.inforce_file_id}`.toLowerCase().includes(normalizedQuery))
+      .sort((first, second) => `${first.source_field} ${first.target_variable}`.localeCompare(`${second.source_field} ${second.target_variable}`))
+  }, [apiMappings, query, statusFilter])
 
   const selectedInput = inputRecords.find((record) => record.id === selectedId) ?? inputRecords[0]
 
@@ -187,6 +196,9 @@ export function InputLibrary({ onNotify, onNavigate, onOpenInforceImport }) {
           )}
 
           <div className={`input-table-panel mt-4 rounded-[10px] bg-white ${view === 'grid' ? 'input-record-grid grid grid-cols-2 gap-3 p-3 max-[720px]:grid-cols-1' : ''}`}>
+            {activeTab === 'Mappings'
+              ? <MappingTable mappings={visibleMappings} total={apiMappings.length} loading={mappingsQuery.loading} error={mappingsQuery.error} />
+              : <>
             {view === 'list' && <InputTableHeader />}
             {inputsQuery.loading ? <p className="p-6 text-center text-sm text-[#71809f]">Loading project inputs…</p> : inputsQuery.error ? <p className="p-6 text-center text-sm text-[#71809f]">Could not load inputs: {inputsQuery.error.message}</p> : visibleRecords.length ? visibleRecords.map((record) => (
               <InputRow
@@ -199,10 +211,13 @@ export function InputLibrary({ onNotify, onNavigate, onOpenInforceImport }) {
             )) : (
               <p className="p-6 text-center text-sm text-[#71809f]">No inputs match the current search and filters.</p>
             )}
+            </>}
           </div>
         </div>
 
-        {selectedInput ? <InputDetails key={selectedInput.id} input={selectedInput} onNotify={onNotify} /> : <aside className="input-details-panel rounded-[10px] bg-white p-5">No input record is available for this project yet.</aside>}
+        {activeTab === 'Mappings'
+          ? <aside className="input-details-panel rounded-[10px] bg-white p-5"><span className="input-selected-label">Live project mappings</span><h2 className="mt-4 text-base font-bold text-[#122142]">Source to model variables</h2><p className="mt-2 text-xs leading-relaxed text-[#71809f]">Mappings are read from the project API and are not edited here. Missing source columns require review before using the associated input.</p><b className="mt-4 block text-2xl text-[#122142]">{mappingsQuery.data?.total ?? apiMappings.length}</b><small className="text-[11px] text-[#71809f]">mapping records returned</small></aside>
+          : selectedInput ? <InputDetails key={selectedInput.id} input={selectedInput} onNotify={onNotify} /> : <aside className="input-details-panel rounded-[10px] bg-white p-5">No input record is available for this project yet.</aside>}
       </section>
 
       <aside className="input-issue-banner flex items-center gap-4 rounded-[10px] px-5 py-4 max-[650px]:flex-wrap">
@@ -215,6 +230,26 @@ export function InputLibrary({ onNotify, onNavigate, onOpenInforceImport }) {
           View input issues <ArrowRight size={18} />
         </button>
       </aside>
+    </div>
+  )
+}
+
+function MappingTable({ mappings, total, loading, error }) {
+  if (loading) return <p className="p-6 text-center text-sm text-[#71809f]" role="status">Loading project mappings…</p>
+  if (error) return <p className="p-6 text-center text-sm text-[#71809f]" role="alert">Could not load mappings: {error.message}</p>
+  if (!mappings.length) return <p className="p-6 text-center text-sm text-[#71809f]">{total ? 'No mappings match the current search and filters.' : 'No input mappings are available for this project.'}</p>
+  return (
+    <div className="input-mapping-table-scroll" role="region" aria-label="Project input mappings">
+      <table>
+        <thead><tr><th>Source field</th><th>Target variable</th><th>Transformation</th><th>Status</th><th>Inforce file</th></tr></thead>
+        <tbody>{mappings.map((mapping, index) => <tr key={`${mapping.inforce_file_id}-${mapping.source_field}-${mapping.target_variable}-${index}`}>
+          <td>{mapping.source_field}</td>
+          <td>{mapping.target_variable}</td>
+          <td>{mapping.transformation}</td>
+          <td><StatusBadge status={mapping.status} /></td>
+          <td>{mapping.inforce_file_id}</td>
+        </tr>)}</tbody>
+      </table>
     </div>
   )
 }

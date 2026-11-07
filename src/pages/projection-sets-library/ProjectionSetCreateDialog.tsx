@@ -3,7 +3,7 @@ import { AlertCircle, ArrowRight, Check, Database, Plus, X } from 'lucide-react'
 import { useApi } from '../../api/ApiProvider'
 import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
-import { canImportData } from '../../api/permissions'
+import { canWriteRegistries } from '../../api/permissions'
 
 type ModelVersion = { id: string; version_label: string; status: string; basis?: string }
 type ModelRow = { id: string; name: string; product_code?: string; current_version?: ModelVersion | null; status: string }
@@ -35,7 +35,7 @@ const monthDistance = (start: string, end: string) => {
 export function ProjectionSetCreateDialog({ onClose, onCreated, onNavigateToInput, onNavigateToScenario }: { onClose: () => void; onCreated: (message: string) => void; onNavigateToInput?: (page: string) => void; onNavigateToScenario?: () => void }) {
   const { projectId, activeProduct } = useWorkspace()
   const { request, user } = useApi()
-  const roleCanCreate = canImportData(user?.roles ?? [])
+  const roleCanCreate = canWriteRegistries(user?.roles ?? [])
   const modelQuery = useApiQuery<{ models: ModelRow[] }>(projectId ? `/v1/projects/${projectId}/models` : null)
   const inputQuery = useApiQuery<{ inputs: InputRow[] }>(projectId ? `/v1/projects/${projectId}/inputs` : null)
   const scenarioQuery = useApiQuery<{ scenario_sets: { scenarios: ScenarioRow[] }[] }>(projectId ? `/v1/projects/${projectId}/scenario-sets` : null)

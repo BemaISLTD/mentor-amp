@@ -3,7 +3,7 @@ import { Check, Clipboard, FileUp, LoaderCircle, RefreshCw, ShieldCheck, Upload,
 import { ApiError, useApi } from '../../api/ApiProvider'
 import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
-import { canImportData, canReviewData } from '../../api/permissions'
+import { canApproveExpectedResults, canImportData, canSupersedeExpectedResults } from '../../api/permissions'
 import { useFocusTrap } from './useFocusTrap'
 import type { ExpectedResultSet } from './types'
 
@@ -51,8 +51,8 @@ export function BenchmarkManager({ routeProjectId }: { routeProjectId?: string }
   const projectId = routeProjectId || activeProjectId
   const { request, user } = useApi()
   const canUpload = canImportData(user?.roles ?? [])
-  const canApprove = canReviewData(user?.roles ?? [])
-  const canSupersede = canApprove || canUpload
+  const canApprove = canApproveExpectedResults(user?.roles ?? [])
+  const canSupersede = canSupersedeExpectedResults(user?.roles ?? [])
   const listQuery = useApiQuery<{ expected_result_sets: ExpectedResultSet[] }>(projectId ? `/v1/projects/${projectId}/expected-results` : null)
   const sets = listQuery.data?.expected_result_sets ?? []
   const inputRef = useRef<HTMLInputElement>(null)

@@ -84,11 +84,8 @@ function ScenarioGeneratorWorkspace({ scenarioItems, selectedScenario, scenarioL
         generatorVersion={selectedScenario?.version_label || selectedScenario?.scenario_set_name || 'Scenario registry'}
         importAllowed={importAllowed}
         onImport={() => onOpenDataManager?.('scenario')}
-        onGenerate={() => {
-          onNotify('Scenario generation remains outside this screen; opening the generator library instead.')
-          onOpenGeneratorLibrary()
-        }}
       />
+      <button className="sg-reuse-note" onClick={onOpenGeneratorLibrary}>Browse illustrative generator references</button>
 
       <div className="scenario-workspace grid grid-cols-[minmax(0,1fr)_minmax(290px,440px)] items-stretch gap-4 max-[1120px]:grid-cols-1">
         <main className="flex min-w-0 flex-col gap-4">
@@ -131,7 +128,7 @@ function ScenarioGeneratorWorkspace({ scenarioItems, selectedScenario, scenarioL
   )
 }
 
-function ScenarioGeneratorBanner({ horizon, pathCount, seed, generatorVersion, importAllowed, onImport, onGenerate }) {
+function ScenarioGeneratorBanner({ horizon, pathCount, seed, generatorVersion, importAllowed, onImport }) {
   return (
     <section className="scenario-generator-banner grid grid-cols-[minmax(0,1fr)_minmax(480px,750px)] items-center gap-8 rounded-[12px] px-7 py-6 max-[1120px]:grid-cols-1 max-[1120px]:gap-5 max-[600px]:px-4 max-[600px]:py-5">
       <div className="flex min-w-0 items-center gap-5 max-[600px]:items-start">
@@ -139,7 +136,7 @@ function ScenarioGeneratorBanner({ horizon, pathCount, seed, generatorVersion, i
         <div className="min-w-0">
           <h2>Scenario Generator</h2>
           <span className="scenario-generator-version">{generatorVersion}</span>
-          <p>Saved scenario sets are retrieved from the project registry and compared using backend data. Generator creation and import remain backend-driven when those actions are exposed.</p>
+          <p>Saved scenario sets come from the project registry. The reviewed public API supports listing and comparing saved scenarios, but does not expose scenario-generator creation or scenario authoring.</p>
         </div>
       </div>
 
@@ -150,8 +147,8 @@ function ScenarioGeneratorBanner({ horizon, pathCount, seed, generatorVersion, i
           <GeneratorStat icon={<GitBranch size={23} />} value={seed} label="Random seed" />
         </div>
         <div className="grid grid-cols-[1fr_1.1fr] gap-3 max-[480px]:grid-cols-1">
-          <button className="scenario-generate-button" onClick={onGenerate}>
-            <Activity size={20} />Generate scenarios
+          <button className="scenario-generate-button" disabled title="Scenario generation is not exposed by the current public backend API.">
+            <Activity size={20} />Generation unavailable
           </button>
           {importAllowed && <button className="scenario-import-button" onClick={onImport}>
             <FileUp size={20} />Import scenario
@@ -432,9 +429,9 @@ function ScenarioComparison({ scenarioItems, onClose }) {
 }
 
 const generators = [
-  { id: 'economic-base-v21', name: 'Economic Base v2.1', state: 'Validated', category: 'Standard economic assumptions', details: 'Baseline economic scenario consistent with industry standard assumptions. Suitable for projection and reserve analysis.', metric: 'Interest rate (short rate)', version: 'v2.1', batch: '1,000 paths', seed: '20261231', chart: 'rising' },
-  { id: 'stochastic-lapse-v18', name: 'Stochastic Lapse v1.8', state: 'Needs review', category: 'Economic + lapse', details: 'Combines economic scenarios with stochastic lapse behavior. Review latest calibration before use.', metric: 'Lapse rate', version: 'v1.8', batch: '5,000 paths', seed: '20261231', chart: 'rising' },
-  { id: 'rate-shock-v09', name: 'Rate Shock Pack v0.9', state: 'Draft', category: 'Sensitivity', details: 'Parallel and instantaneous rate shocks across multiple magnitudes for sensitivity analysis.', metric: 'Rate shock (bps)', version: 'v0.9', batch: '12 batches', seed: '20261231', chart: 'step' },
+  { id: 'economic-base-v21', name: 'Economic Base v2.1', state: 'Illustrative reference', category: 'Standard economic assumptions', details: 'Reference card only; this generator is not a persisted project scenario or approved actuarial assumption.', metric: 'Interest rate (short rate)', version: 'v2.1', batch: 'Reference only', seed: 'Not persisted', chart: 'rising' },
+  { id: 'stochastic-lapse-v18', name: 'Stochastic Lapse v1.8', state: 'Illustrative reference', category: 'Economic + lapse', details: 'Reference card only; this generator is not a persisted project scenario or approved actuarial assumption.', metric: 'Lapse rate', version: 'v1.8', batch: 'Reference only', seed: 'Not persisted', chart: 'rising' },
+  { id: 'rate-shock-v09', name: 'Rate Shock Pack v0.9', state: 'Illustrative reference', category: 'Sensitivity', details: 'Reference card only; this generator is not a persisted project scenario or approved actuarial assumption.', metric: 'Rate shock (bps)', version: 'v0.9', batch: 'Reference only', seed: 'Not persisted', chart: 'step' },
 ]
 
 function ScenarioGeneratorLibrary({ libraryGenerators, onNotify, onViewBase, onOpenAnalysis, importAllowed, onOpenDataManager }) {
@@ -442,17 +439,18 @@ function ScenarioGeneratorLibrary({ libraryGenerators, onNotify, onViewBase, onO
   const filtered = libraryGenerators.filter(item => `${item.name} ${item.category} ${item.details}`.toLowerCase().includes(query.trim().toLowerCase()))
   return <div className="sg-page">
     <div className="sg-title-row"><div><span className="sg-eyebrow">Scenarios</span><h1>Scenario Generator Library</h1><p>This retained reference catalog is kept for review and comparison; generator management remains backend-driven when the workflow is exposed.</p></div><div className="sg-title-actions"><label className="sg-search"><Search size={17} /><input aria-label="Search scenario generators" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search" /></label>{importAllowed && <button className="sg-import-button" onClick={() => onOpenDataManager?.('scenario')}><FileUp size={17} />Import scenario</button>}</div></div>
-    <section className="sg-hero"><span className="sg-hero-icon"><Activity size={38} /></span><div className="sg-hero-copy"><h2>Reusable scenario generators</h2><b>Build once. Reuse across models.</b><p>Create and manage scenario generator definitions that preserve parameters, calibration, versioning, and reproducibility. Drive faster analysis with consistent, industry-aligned scenario logic.</p></div><ul><li><Layers size={19} />Consistent assumptions across analyses</li><li><Clock3 size={19} />Versioned and reproducible</li><li><ShieldCheck size={19} />Aligned with industry standards</li></ul></section>
+    <p className="sg-reuse-note" role="note">Illustrative UI references only. These cards are not backend scenario records, validated assumptions, or available for governed projection runs.</p>
+    <section className="sg-hero"><span className="sg-hero-icon"><Activity size={38} /></span><div className="sg-hero-copy"><h2>Scenario generator references</h2><b>Backend authoring is unavailable</b><p>The reviewed public API supports listing and comparing saved scenarios, but does not expose scenario-generator creation, validation, or publication.</p></div><ul><li><Layers size={19} />Saved project scenarios remain backend-owned</li><li><Clock3 size={19} />No synthetic values enter projection runs</li><li><ShieldCheck size={19} />Import saved scenarios through Data Manager</li></ul></section>
     <div className="sg-summary-grid">
-      <button onClick={() => onNotify('Showing validated scenario generators')}><span><Check size={21} /></span><b>{libraryGenerators.filter(item => item.state === 'Validated').length}</b><div><strong>Validated generators</strong><small>Ready for use in analysis</small></div><ArrowRight size={17} /></button>
-      <button onClick={() => onNotify('Showing generators needing review')}><span className="sg-summary-warn"><Clock3 size={21} /></span><b>{libraryGenerators.filter(item => item.state === 'Needs review').length}</b><div><strong>Needs review</strong><small>Requires attention</small></div><ArrowRight size={17} /></button>
-      <button onClick={() => onNotify('Showing draft generators')}><span className="sg-summary-draft"><Database size={21} /></span><b>{libraryGenerators.filter(item => item.state === 'Draft').length}</b><div><strong>Draft generators</strong><small>In development</small></div><ArrowRight size={17} /></button>
+      <button onClick={() => onNotify('These are illustrative reference cards, not backend-validated generators.')}><span><Check size={21} /></span><b>{libraryGenerators.length}</b><div><strong>Illustrative references</strong><small>Not available for execution</small></div><ArrowRight size={17} /></button>
+      <button onClick={() => onNotify('No backend-managed scenario generators are exposed by the current public API.')}><span className="sg-summary-warn"><Clock3 size={21} /></span><b>0</b><div><strong>Backend-managed generators</strong><small>Unavailable in current API</small></div><ArrowRight size={17} /></button>
+      <button onClick={() => onNotify('Scenario generation requires a backend authoring and validation workflow.')}><span className="sg-summary-draft"><Database size={21} /></span><b>0</b><div><strong>Generator workflows</strong><small>Blocked pending backend support</small></div><ArrowRight size={17} /></button>
     </div>
     <div className="sg-content">
       <main><div className="sg-list-heading"><div><h2>Generators</h2><p>Preconfigured scenario generator definitions for the current model context.</p></div><span>Sort by <select defaultValue="Name (A–Z)"><option>Name (A–Z)</option><option>Last updated</option></select> {filtered.length} generators</span></div>
         <div className="sg-generator-grid">{filtered.map(item => <GeneratorCard key={item.id} item={item} onView={onViewBase} onNotify={onNotify} isBase={item.id === 'economic-base-v21'} />)}</div>
       </main>
-      <aside className="sg-create-rail"><h2>Create new generator</h2><p>Generator creation and import follow the current backend workflow when the project exposes those capabilities.</p><button className="sg-new-button" onClick={() => onNotify('New scenario generator creation is gated by the backend workflow for this project.')}><Plus size={18} />New generator</button><h3>Start from a template</h3>{[['Economic base', 'Standard assumptions'], ['Stochastic lapse', 'Economic + lapse'], ['Rate shock', 'Sensitivity analysis'], ['Custom generator', 'Advanced configuration']].map(([name, detail], index) => <button className="sg-template" key={name} onClick={() => index === 0 ? onViewBase() : onNotify(`${name} generator creation is gated by the backend workflow for this project.`)}><span>{index === 3 ? <Settings2 size={19} /> : <Activity size={19} />}</span><b>{name}<small>{detail}</small></b><ChevronRight size={17} /></button>)}<div className="sg-reuse-note"><Layers size={18} /><span>Generator configuration, versioning, and seed management stay backend-driven in the current contract.<button onClick={onOpenAnalysis}>Open scenario analysis <ArrowRight size={14} /></button></span></div></aside>
+      <aside className="sg-create-rail"><h2>Create new generator</h2><p>Generator creation and import follow the current backend workflow when the project exposes those capabilities.</p><button className="sg-new-button" disabled title="Scenario generator creation is not exposed by the current public API."><Plus size={18} />New generator unavailable</button><h3>Reference templates</h3>{[['Economic base', 'Standard assumptions'], ['Stochastic lapse', 'Economic + lapse'], ['Rate shock', 'Sensitivity analysis'], ['Custom generator', 'Advanced configuration']].map(([name, detail], index) => <button className="sg-template" key={name} disabled title="Illustrative reference only; not a persisted backend scenario."><span>{index === 3 ? <Settings2 size={19} /> : <Activity size={19} />}</span><b>{name}<small>{detail}</small></b><ChevronRight size={17} /></button>)}<div className="sg-reuse-note"><Layers size={18} /><span>Generator configuration, versioning, and seed management stay backend-driven in the current contract.<button onClick={onOpenAnalysis}>Open scenario analysis <ArrowRight size={14} /></button></span></div></aside>
     </div>
   </div>
 }

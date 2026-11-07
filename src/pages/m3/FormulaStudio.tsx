@@ -3,7 +3,7 @@ import { Check, CircleAlert, LoaderCircle, Play, Plus, RefreshCw, Save, Workflow
 import { ApiError, useApi } from '../../api/ApiProvider'
 import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
-import { canImportData } from '../../api/permissions'
+import { canWriteRegistries } from '../../api/permissions'
 import { useFocusTrap } from './useFocusTrap'
 import type {
   DependencyAnalysis,
@@ -19,10 +19,18 @@ import type {
 
 type Props = { modelId?: string; versionId?: string; navigate: (path: string) => void }
 type FormulaDetail = FormulaItem & { test_cases?: FormulaTestCase[] }
+type CatalogVariable = { variable_name?: string; name?: string; display_name?: string; label?: string; kind?: string; data_type?: string; unit?: string | null; description?: string | null }
 
 const EMPTY_GROUPS: FormulaGroup[] = []
 const EMPTY_MODELS: ModelOption[] = []
 const EMPTY_VERSIONS: ModelVersionOption[] = []
+const EMPTY_VARIABLES: CatalogVariable[] = []
+const EMPTY_OUTPUTS: { variable_name: string; display_name?: string; unit?: string | null; description?: string | null }[] = []
+const DSL_FUNCTIONS = ['min', 'max', 'abs', 'round', 'exp', 'log', 'sqrt', 'pow', 'clamp', 'if_else', 'coalesce', 'prior'] as const
+
+function catalogVariableName(variable: CatalogVariable): string {
+  return variable.variable_name ?? ('name' in variable ? variable.name : '') ?? ''
+}
 
 function apiMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return error instanceof Error ? error.message : 'The request failed.'
@@ -64,12 +72,13 @@ function highlightExpression(expression: string): string {
   return `${html}${escape(expression.slice(position))}\n`
 }
 
-function CodeEditor({ value, onChange, readOnly = false }: { value: string; onChange: (value: string) => void; readOnly?: boolean }) {
+function CodeEditor({ value, onChange, readOnly = false, textareaRef }: { value: string; onChange: (value: string) => void; readOnly?: boolean; textareaRef?: (node: HTMLTextAreaElement | null) => void }) {
   const [scrollTop, setScrollTop] = useState(0)
   const [scrollLeft, setScrollLeft] = useState(0)
   return <div className={`m3-code-editor ${readOnly ? 'is-readonly' : ''}`}>
     <pre aria-hidden="true" className="m3-code-highlight" style={{ transform: `translate(${-scrollLeft}px, ${-scrollTop}px)` }} dangerouslySetInnerHTML={{ __html: highlightExpression(value) }} />
     <textarea
+      ref={textareaRef}
       aria-label="Formula expression"
       autoCapitalize="off"
       autoComplete="off"
@@ -87,7 +96,7 @@ function CodeEditor({ value, onChange, readOnly = false }: { value: string; onCh
 export function FormulaStudio({ modelId: initialModelId, versionId: initialVersionId, navigate }: Props) {
   const { projectId } = useWorkspace()
   const { request, user } = useApi()
-  const canWriteFormulas = canImportData(user?.roles ?? [])
+  const canWriteFormulas = canWriteRegistries(user?.roles ?? [])
   const modelsQuery = useApiQuery<{ models: ModelOption[] }>(projectId ? `/v1/projects/${projectId}/models` : null)
   const models = modelsQuery.data?.models ?? EMPTY_MODELS
   const [modelId, setModelId] = useState(initialModelId ?? '')
@@ -97,6 +106,17 @@ export function FormulaStudio({ modelId: initialModelId, versionId: initialVersi
   const selectedVersion = versions.find(version => version.id === versionId)
   const groupsQuery = useApiQuery<{ groups: FormulaGroup[] }>(versionId ? `/v1/model-versions/${versionId}/formula-groups` : null)
   const groups = groupsQuery.data?.groups ?? EMPTY_GROUPS
+  const variablesQuery = useApiQuery<{ variables: { variable_name?: string; name?: string; display_name?: string; label?: string; kind?: string; data_type?: string; unit?: string | null; description?: string | null }[]; total?: number }>(versionId ? `/v1/model-versions/${versionId}/variables` : null)
+  const variables = variablesQuery.data?.variables ?? EMPTY_VARIABLES
+  const outputsQuery = useApiQuery<{ outputs: { variable_name: string; display_name?: string; unit?: string | null; description?: string | null }[] }>(versionId ? `/v1/model-versions/${versionId}/published-outputs` : null)
+  const publishedOutputs = outputsQuery.data?.outputs ?? EMPTY_OUTPUTS
+  const selectedProduct = models.find(model => model.id === modelId)?.product_code ?? ''
+  const variableGroups = useMemo(() => {
+    const source = selectedProduct === 'FIA' || selectedProduct === 'RILA' ? publishedOutputs : variables
+    const portfolio = source.filter(variable => !/^segment_[12]_/.test(catalogVariableName(variable)))
+    const segment = source.filter(variable => /^segment_[12]_/.test(catalogVariableName(variable)))
+    return { portfolio, segment }
+  }, [selectedProduct, publishedOutputs, variables])
   const allFormulas = useMemo(() => groups.flatMap(group => group.formulas.map(formula => ({ ...formula, group_id: group.id }))), [groups])
   const [selectedFormulaId, setSelectedFormulaId] = useState('')
   const selectedFormula = allFormulas.find(formula => formula.id === selectedFormulaId) ?? null
@@ -125,9 +145,26 @@ export function FormulaStudio({ modelId: initialModelId, versionId: initialVersi
   const [bottomTab, setBottomTab] = useState<'preview' | 'tests'>('tests')
   const [showDag, setShowDag] = useState(false)
   const drawerRef = useRef<HTMLFormElement | null>(null)
-  const dagQuery = useApiQuery<DependencyAnalysis>(showDag && versionId ? `/v1/model-versions/${versionId}/dependency-analysis${outputVariable.trim() ? `?variable=${encodeURIComponent(outputVariable.trim())}` : ''}` : null)
+  const expressionRef = useRef<HTMLTextAreaElement | null>(null)
+  const analysisVariable = editing ? outputVariable : formula?.output_variable ?? outputVariable
+  const dagQuery = useApiQuery<DependencyAnalysis>(versionId && (showDag || Boolean(formula?.id)) ? `/v1/model-versions/${versionId}/dependency-analysis${analysisVariable.trim() ? `?variable=${encodeURIComponent(analysisVariable.trim())}` : ''}` : null)
+  const formulaLineageQuery = useApiQuery<{ nodes: { id: string; label: string; kind: string; status: string }[]; edges: { id: string; source: string; target: string; label?: string | null }[] }>(formula?.id ? `/v1/formulas/${encodeURIComponent(formula.id)}/dependencies` : null)
   const previewExpression = editing ? expression : formula?.expression_text ?? ''
+  const formulaExecutionIndex = formula ? (dagQuery.data?.execution_order ?? []).indexOf(formula.output_variable) : -1
   useFocusTrap(drawerRef, editing && !showDag)
+
+  const insertFunction = (name: string) => {
+    const editor = expressionRef.current
+    const start = editor?.selectionStart ?? expression.length
+    const end = editor?.selectionEnd ?? expression.length
+    const insertion = `${name}(`
+    const next = `${expression.slice(0, start)}${insertion}${expression.slice(end)}`
+    setExpression(next)
+    window.requestAnimationFrame(() => {
+      editor?.focus()
+      editor?.setSelectionRange(start + insertion.length, start + insertion.length)
+    })
+  }
 
   useEffect(() => { setModelId(initialModelId ?? '') }, [initialModelId])
   useEffect(() => { setVersionId(initialVersionId ?? '') }, [initialVersionId])
@@ -342,6 +379,20 @@ export function FormulaStudio({ modelId: initialModelId, versionId: initialVersi
     {versionId && <div className="m3-formula-layout">
       <aside className="m3-panel m3-formula-list">
         <div className="m3-section-heading"><div><h3>Formula groups</h3><span>{allFormulas.length} formulas</span></div><button aria-label="Create formula" className="m3-icon-button" type="button" onClick={startCreate} disabled={!canEditVersion}><Plus size={18} /></button></div>
+        <section className="m3-variable-catalog" aria-label="Model version variable catalog">
+          <div className="m3-variable-catalog-heading"><h4>{selectedProduct === 'FIA' || selectedProduct === 'RILA' ? `${selectedProduct} variable catalog` : 'Variable catalog'}</h4><span>{selectedProduct === 'FIA' || selectedProduct === 'RILA' ? publishedOutputs.length : variablesQuery.data?.total ?? variables.length}</span></div>
+          {variablesQuery.loading && <LoadingState label="Loading variable catalog…" compact />}
+          {variablesQuery.error && <InlineError message={`Could not load variable catalog: ${variablesQuery.error.message}`} onRetry={variablesQuery.refetch} />}
+          {(selectedProduct === 'FIA' || selectedProduct === 'RILA') && outputsQuery.loading && <LoadingState label="Loading published output catalog…" compact />}
+          {outputsQuery.error && <InlineError message={`Could not load published outputs: ${outputsQuery.error.message}`} onRetry={outputsQuery.refetch} />}
+          {!outputsQuery.loading && !outputsQuery.error && (selectedProduct === 'FIA' || selectedProduct === 'RILA') && <>
+            <VariableGroup title="Portfolio variables" variables={variableGroups.portfolio} />
+            <VariableGroup title="Indexed segment variables" variables={variableGroups.segment} />
+            <details className="m3-all-variables"><summary>All version variables ({variablesQuery.data?.total ?? variables.length})</summary><VariableGroup title="Version variable definitions" variables={variables} /></details>
+          </>}
+          {!variablesQuery.loading && !variablesQuery.error && selectedProduct !== 'FIA' && selectedProduct !== 'RILA' && <VariableGroup title="Model variables" variables={variables} />}
+          {!variablesQuery.loading && !variablesQuery.error && variables.length === 0 && <p className="m3-muted">No variables are registered for this version.</p>}
+        </section>
         {groupsQuery.loading && <LoadingState label="Loading formulas…" compact />}
         {groupsQuery.error && <InlineError message={groupsQuery.error.message} onRetry={groupsQuery.refetch} />}
         {!groupsQuery.loading && !groupsQuery.error && groups.length === 0 && <p className="m3-muted">No formula groups are configured for this version.</p>}
@@ -359,7 +410,10 @@ export function FormulaStudio({ modelId: initialModelId, versionId: initialVersi
             <label>Unit<input maxLength={50} value={unit} onChange={event => setUnit(event.target.value)} placeholder="USD" /></label>
           </div>
           <label className="m3-field-label">Expression</label>
-          <CodeEditor value={expression} onChange={setExpression} />
+          <div className="m3-dsl-editor">
+            <CodeEditor value={expression} onChange={setExpression} textareaRef={node => { expressionRef.current = node }} />
+            <details className="m3-function-picker"><summary>Insert allowed function</summary><div>{DSL_FUNCTIONS.map(name => <button key={name} type="button" onClick={() => insertFunction(name)}>{name}()</button>)}</div></details>
+          </div>
           <div className="m3-validation-row" aria-live="polite">
             {validationError ? <span className="m3-error-text"><CircleAlert size={15} />{validationError}</span>
               : validation ? <span className={validation.valid ? 'm3-success-text' : 'm3-error-text'}>{validation.valid ? <Check size={15} /> : <CircleAlert size={15} />}{validation.valid ? 'Expression valid' : validation.errors.join(' ')}</span>
@@ -388,6 +442,17 @@ export function FormulaStudio({ modelId: initialModelId, versionId: initialVersi
           {detailQuery.error && <InlineError message={detailQuery.error.message} onRetry={detailQuery.refetch} />}
           <CodeEditor value={formula.expression_text ?? ''} readOnly onChange={() => undefined} />
           {formula.explanation && <p className="m3-muted">{formula.explanation}</p>}
+          <section className="m3-lineage-panel" aria-label="Formula dependency lineage">
+            <div className="m3-section-heading"><div><span className="m3-eyebrow">LINEAGE INSPECTOR</span><h3>Dependencies &amp; impact</h3></div><Workflow size={16} /></div>
+            {formulaLineageQuery.loading && <LoadingState label="Loading formula lineage…" compact />}
+            {formulaLineageQuery.error && <InlineError message={`Could not load formula lineage: ${formulaLineageQuery.error.message}`} onRetry={formulaLineageQuery.refetch} />}
+            {formulaLineageQuery.data && <>
+              <p><b>Upstream variables:</b> {formulaLineageQuery.data.edges.filter(edge => edge.target === formula.output_variable).map(edge => edge.source).join(', ') || 'None reported'}</p>
+              <p><b>Downstream formulas:</b> {dagQuery.data?.downstream_impacted?.join(', ') || 'None reported'}</p>
+              <p><b>Execution position:</b> {formulaExecutionIndex >= 0 ? `${formulaExecutionIndex + 1} of ${dagQuery.data?.execution_order?.length ?? '—'}` : 'Not reported'} in the backend order; a separate execution-wave value is not provided by this API.</p>
+              <ul className="m3-lineage-edges">{formulaLineageQuery.data.edges.map(edge => <li key={edge.id}><code>{edge.source}</code><span>→</span><code>{edge.target}</code>{edge.label && <small>{edge.label}</small>}</li>)}</ul>
+            </>}
+          </section>
           <div className="m3-bottom-tabs" role="tablist" aria-label="Formula preview and test suite">
             <button type="button" role="tab" aria-selected={bottomTab === 'preview'} className={bottomTab === 'preview' ? 'is-active' : ''} onClick={() => setBottomTab('preview')}>Live Preview</button>
             <button type="button" role="tab" aria-selected={bottomTab === 'tests'} className={bottomTab === 'tests' ? 'is-active' : ''} onClick={() => setBottomTab('tests')}>Test Suite</button>
@@ -500,6 +565,13 @@ function InlineError({ message, onRetry }: { message: string; onRetry?: () => vo
 
 function EmptyState({ title, detail }: { title: string; detail: string }) {
   return <div className="m3-empty-state"><Workflow size={23} /><h3>{title}</h3><p>{detail}</p></div>
+}
+
+function VariableGroup({ title, variables }: { title: string; variables: { variable_name?: string; name?: string; display_name?: string; label?: string; kind?: string; data_type?: string; unit?: string | null; description?: string | null }[] }) {
+  return <section className="m3-variable-group"><div><h5>{title}</h5><span>{variables.length}</span></div>{variables.length ? <ul>{variables.map(variable => {
+    const name = variable.variable_name ?? variable.name ?? 'Unnamed variable'
+    return <li key={name}><code>{name}</code><small>{variable.display_name ?? variable.label ?? variable.kind ?? variable.data_type ?? 'Variable'}</small></li>
+  })}</ul> : <p className="m3-muted">No variables returned by the selected version.</p>}</section>
 }
 
 function PreviewResult({ preview, error }: { preview: FormulaPreview | null; error: string }) {

@@ -1,4 +1,4 @@
-import { Database, FileText, Link2, Play, Save, Search, ShieldCheck, SlidersHorizontal } from 'lucide-react'
+import { Database, FileText, Link2, Save, Search, SlidersHorizontal } from 'lucide-react'
 import { AppProvider } from './context/AppContext'
 import { useApp } from './context/useApp'
 import { AppShell } from './components/layout/AppShell'
@@ -29,7 +29,7 @@ import { M3Workspace } from './pages/m3/M3Workspace'
 
 function RoutedApp() {
   const { activeScreen, notify, setActiveScreen, updateProjectionInputs, projectionSetupActive, setProjectionSetupActive, activeExecutionRunSetId } = useApp()
-  const { projectId } = useWorkspace()
+  const { projectId, project } = useWorkspace()
   const [modelQuery, setModelQuery] = useState('')
   const [formulaQuery, setFormulaQuery] = useState('')
   const [formulaLineageActive, setFormulaLineageActive] = useState(false)
@@ -73,6 +73,10 @@ function RoutedApp() {
         : { ...current.draft, formulaConfirmed: false, scenarioCompatible: false },
     }))
   }
+  const returnToModels = () => {
+    setSelectedModel(null)
+    setActiveScreen('Models')
+  }
   const openDataManager = (category: 'liability_inforce' | 'assumption_table' | 'factor_table' | 'scenario') => {
     setDataManagerCategory(category)
     setActiveScreen('Data Manager')
@@ -113,17 +117,39 @@ function RoutedApp() {
       <button className="investigation-save-button" onClick={() => notify('Investigation saved')}><Save size={16} />Save investigation</button>
     </div>
   )
+  const dataManagerContext = {
+    liability_inforce: 'Inforce data',
+    assumption_table: 'Assumption tables',
+    factor_table: 'Factor tables',
+    scenario: 'Scenario data',
+  }[dataManagerCategory]
+  const topbarContext = activeScreen === 'Dashboard'
+    ? `Dashboard · ${project?.name ?? 'No workspace selected'}`
+    : isModelWorkspace
+    ? `Model workspace · ${selectedModel.name} ${selectedModel.version}`
+    : activeScreen === 'Inputs'
+      ? inputWorkflowPage
+      : activeScreen === 'Data Manager'
+        ? dataManagerContext
+        : activeScreen === 'Runs'
+          ? activeExecutionRunSetId ? 'Run Set execution' : 'Run Set library'
+          : activeScreen === 'Investigate'
+            ? investigationSelectorActive ? 'Trace & investigation' : 'Investigation detail'
+            : screenTitle(activeScreen)
+  const showProductFilter = activeScreen === 'Models' && !isModelWorkspace
+    || activeScreen === 'Projections'
+    || activeScreen === 'Results'
 
   return (
     <AppShell
       title={isModelWorkspace ? selectedModel.name : activeScreen === 'Runs' ? activeExecutionRunSetId ? 'Execution Center' : 'Run Set Library' : screenTitle(activeScreen)}
       description={isModelWorkspace ? 'Understand the model structure, dependencies, interfaces, and reusable logic.' : activeScreen === 'Runs' ? activeExecutionRunSetId ? 'Monitor submitted runs, progress, events, and execution provenance.' : 'Review Run Set submissions and monitor every individual run.' : screenDescription(activeScreen)}
-      eyebrow={isModelWorkspace ? <button className="mw-breadcrumb" onClick={() => setSelectedModel(null)}>Models / Model workspace</button> : activeScreen === 'Dashboard' ? 'Home' : activeScreen}
+      eyebrow={isModelWorkspace ? <button className="mw-breadcrumb" onClick={returnToModels}>Models / Model workspace</button> : activeScreen === 'Dashboard' ? 'Home' : activeScreen}
       topbarVariant={isModelWorkspace ? 'model-workspace' : activeScreen === 'Mentor' ? 'mentor' : activeScreen === 'Admin / Settings' ? 'admin' : activeScreen === 'Models' || activeScreen === 'Formulas' ? 'library' : 'default'}
+      contextLabel={topbarContext}
+      showProductFilter={showProductFilter}
       searchPlaceholder={activeScreen === 'Formulas' ? 'Search formula groups, versions, owners, dependencies...' : undefined}
       className={`${isModelWorkspace ? 'model-workspace-page-shell' : activeScreen === 'Mentor' ? 'mentor-shell' : activeScreen === 'Admin / Settings' ? 'admin-shell' : activeScreen === 'Inputs' ? 'input-shell' : activeScreen === 'Results' ? `results-shell ${resultsCompareActive ? 'results-compare-shell' : ''}` : activeScreen === 'Scenarios' ? 'scenario-shell' : activeScreen === 'Formulas' ? `formula-shell ${formulaLineageActive ? 'formula-lineage-shell-active' : ''} ${formulaDetailActive ? 'formula-detail-shell-active' : ''}` : activeScreen === 'Runs' ? 'execution-shell' : activeScreen === 'Projections' ? 'projection-shell' : activeScreen === 'Reports' ? 'report-shell' : activeScreen === 'Investigate' ? `investigation-shell ${investigationSelectorActive ? 'investigation-selector-shell' : ''}` : ''} ${projectionSetupActive ? 'projection-flow-active' : ''}`}
-      modelName={isModelWorkspace ? selectedModel.name : undefined}
-      modelVersion={isModelWorkspace ? selectedModel.version : undefined}
       onNavigate={(screen) => {
         if (screen === 'Formula Studio') window.history.pushState({}, '', '/formula-studio')
         else if (screen === 'Benchmarks') window.history.pushState({}, '', projectId ? `/projects/${projectId}/benchmarks` : '/benchmarks')
@@ -142,7 +168,7 @@ function RoutedApp() {
       }}
       searchValue={activeScreen === 'Formulas' ? formulaQuery : modelQuery}
       onSearchChange={activeScreen === 'Formulas' ? setFormulaQuery : setModelQuery}
-      actions={isModelWorkspace ? <ModelWorkspaceActions onValidate={() => notify('Model validation started')} onCreate={startProjectionSetup} /> : activeScreen === 'Inputs' ? <InputTrustSignal /> : activeScreen === 'Investigate' && !investigationSelectorActive ? investigationActions : activeScreen === 'Dashboard' || activeScreen === 'Results' || activeScreen === 'Projections' || activeScreen === 'Reports' ? actions : undefined}
+      actions={activeScreen === 'Inputs' ? <InputTrustSignal /> : activeScreen === 'Investigate' && !investigationSelectorActive ? investigationActions : activeScreen === 'Dashboard' || activeScreen === 'Results' || activeScreen === 'Projections' || activeScreen === 'Reports' ? actions : undefined}
       workflowPanel={projectionSetupActive ? <ProjectionSetupProgress onNavigateToInput={openInputWorkflow} onNavigateToScenario={openScenarioLibrary} onReturnToSetup={startProjectionSetup} onClose={endProjectionSetup} /> : undefined}
     >
       <ScreenErrorBoundary key={activeScreen}>
@@ -150,7 +176,7 @@ function RoutedApp() {
         <Dashboard />
       ) : activeScreen === 'Models' ? (
         isModelWorkspace ? (
-          <ModelWorkspace key={selectedModel?.id} model={selectedModel} onNotify={notify} onCreateProjection={startProjectionSetup} onBack={() => setActiveScreen('Models')} onOpenFormulaStudio={openFormulaStudio} />
+          <ModelWorkspace key={selectedModel?.id} model={selectedModel} onNotify={notify} onCreateProjection={startProjectionSetup} onBack={returnToModels} onOpenFormulaStudio={openFormulaStudio} />
         ) : (
           <ModelLibrary query={modelQuery} onNotify={notify} onOpenModel={openModel} />
         )
@@ -203,14 +229,6 @@ function RoutedApp() {
   )
 }
 
-function ModelWorkspaceActions({ onValidate, onCreate }: { onValidate: () => void; onCreate: () => void }) {
-  return (
-    <div className="model-workspace-header-actions">
-      <button className="model-workspace-secondary-action" onClick={onValidate}><ShieldCheck size={19} />Validate model</button>
-      <button className="model-workspace-primary-action" onClick={onCreate}><Play size={19} />Create Projection Set</button>
-    </div>
-  )
-}
 
 function InputTrustSignal() {
   return (

@@ -313,6 +313,85 @@ test.beforeEach(async ({ page }) => {
 })
 
 test.describe('MentorAmp M2B MYGA Frontend Integration Test Suite', () => {
+  test('Results Explorer selects backend indexed variables and reports missing attribution', async ({ page }) => {
+    const indexedRun = {
+      ...MOCK_RUN,
+      id: 'run-rila-001',
+      name: 'RILA indexed review run',
+      product_code: 'RILA',
+      model_version: { ...MOCK_RUN.model_version, product_code: 'RILA' },
+    }
+    await page.route('**/v1/runs?project_id=*', route => route.fulfill({ json: { runs: [indexedRun] } }))
+    await page.route('**/v1/runs/run-rila-001/summary', route => route.fulfill({
+      json: { ...MOCK_RUN_SUMMARY, run_id: indexedRun.id, product_code: 'RILA', headline: { label: 'Account Value Close', value: 51750, unit: 'USD' } },
+    }))
+    await page.route('**/v1/runs/run-rila-001/aggregates*', route => route.fulfill({
+      json: {
+        variables: [
+          { name: 'account_value_close', display_name: 'Account Value Close', unit: 'USD' },
+          { name: 'segment_1_interim_val', display_name: 'Segment 1 Interim Value', unit: 'USD' },
+        ],
+        rows: [{ period: 1, period_label: 'Month 12', values: { account_value_close: 51750, segment_1_interim_val: 26000 } }],
+      },
+    }))
+    await page.route('**/v1/runs/run-rila-001/results*', route => route.fulfill({
+      json: {
+        run_id: indexedRun.id,
+        complete: true,
+        total: 1,
+        limit: 50,
+        offset: 0,
+        rows: [{ policy_id: 'RILA-001', scenario_id: 'scenario-base', month: 12, projection_year: 1, period_end_date: '2026-12-31', variable: 'segment_1_interim_val', value: 26000, unit: 'USD' }],
+      },
+    }))
+    await page.goto('/')
+    await page.locator('button.nav-item').filter({ hasText: 'Results' }).click()
+    await expect(page.getByRole('heading', { name: 'Results', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Results Explorer' })).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByRole('combobox', { name: 'Select output variable' })).toContainText('Segment 1 Interim Value')
+    await expect(page.getByRole('cell', { name: 'RILA-001' })).toBeVisible()
+    await expect(page.getByRole('status')).toContainText('Segment, strategy, and index attribution are not included')
+  })
+
+  test('Results Explorer displays indexed attribution when returned by the backend', async ({ page }) => {
+    const indexedRun = {
+      ...MOCK_RUN,
+      id: 'run-fia-attributed',
+      name: 'FIA attributed review run',
+      status: 'success',
+      product_code: 'FIA',
+      model_version: { ...MOCK_RUN.model_version, product_code: 'FIA' },
+    }
+    await page.route('**/v1/runs?project_id=*', route => route.fulfill({ json: { runs: [indexedRun] } }))
+    await page.route('**/v1/runs/run-fia-attributed/summary', route => route.fulfill({
+      json: { ...MOCK_RUN_SUMMARY, run_id: indexedRun.id, product_code: 'FIA', headline: { label: 'Account Value Close', value: 51750, unit: 'USD' } },
+    }))
+    await page.route('**/v1/runs/run-fia-attributed/aggregates*', route => route.fulfill({
+      json: {
+        variables: [{ name: 'segment_1_interim_val', display_name: 'Segment 1 Interim Value', unit: 'USD' }],
+        rows: [{ period: 1, period_label: 'Month 12', values: { segment_1_interim_val: 26000 } }],
+      },
+    }))
+    await page.route('**/v1/runs/run-fia-attributed/results*', route => route.fulfill({
+      json: {
+        run_id: indexedRun.id,
+        complete: true,
+        total: 1,
+        limit: 50,
+        offset: 0,
+        rows: [{ policy_id: 'FIA-001', scenario_id: 'scenario-base', month: 12, projection_year: 1, period_end_date: '2026-12-31', variable: 'segment_1_interim_val', segment_id: 'segment_1', strategy_type: 'ptp', index_code: 'SP500', value: 26000, unit: 'USD' }],
+      },
+    }))
+
+    await page.goto('/')
+    await page.locator('button.nav-item').filter({ hasText: 'Results' }).click()
+    await expect(page.getByRole('cell', { name: 'FIA-001' })).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'segment_1', exact: true })).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'ptp' })).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'SP500' })).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: 'attribution are not included' })).toHaveCount(0)
+  })
+
   test('1. System Discovery & Global Product Selector with Illustrative Badge', async ({ page }) => {
     await page.goto('/')
 
@@ -320,7 +399,9 @@ test.describe('MentorAmp M2B MYGA Frontend Integration Test Suite', () => {
     await expect(page.locator('.sidebar')).toBeVisible()
     await expect(page.locator('.sidebar-footer')).toContainText('Backend operational')
 
-    // Verify Global Product Filter in Topbar exposes MYGA
+    // Product filtering is scoped to the model library rather than shown on every page.
+    await expect(page.locator('#global-product-filter')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Models', exact: true }).click()
     const productSelector = page.locator('#global-product-filter')
     await expect(productSelector).toBeVisible()
     await expect(productSelector).toContainText('MYGA')
