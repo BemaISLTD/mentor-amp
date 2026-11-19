@@ -729,3 +729,524 @@ export type RunSetStatusResponse = {
     status: RunLifecycleStatus | string
   }[]
 }
+
+// =============================================================================
+// Central Assumption & Factor Table Engine (handoff §2A / §3)
+// =============================================================================
+
+export type TableDimension = {
+  name: string
+  dimension_type: 'NUMERIC' | 'CATEGORICAL' | string
+  values: (number | string)[]
+  count: number
+  min: number | string | null
+  max: number | string | null
+}
+
+export type AssumptionClassification =
+  | 'SYNTHETIC_NON_PRODUCTION'
+  | 'GOVERNED_PRODUCTION'
+  | 'DRAFT'
+
+export type AssumptionTableSummary = {
+  table_id: string
+  version_label: string
+  status: string
+  fixture_registration_status: string
+  source_reference: string
+  effective_date: string
+  created_by: string
+  approved_by: string | null
+  approved_at: string | null
+  fingerprint_sha256: string
+  interpolation: string
+  boundary_policy: string
+  dimensions: TableDimension[]
+  shape: number[]
+  total_cells: number
+  is_synthetic: boolean
+  is_production_approved: boolean
+  production_catalog_eligible: boolean
+  production_governed_authorized: boolean
+  classification: AssumptionClassification | string
+  approval_authority: string | null
+  governance_notice: string
+  scope: string
+  project_id: string | null
+}
+
+export type AssumptionTablesResponse = { tables: AssumptionTableSummary[] }
+
+export type AssumptionTableDetail = AssumptionTableSummary & {
+  sample_preview: { coordinates: Record<string, number | string>; value: number }[]
+}
+
+export type ProjectAssumptionTablesResponse = {
+  project_id: string
+  scope: 'project'
+  project_tables: AssumptionTableSummary[]
+  global_reference_tables: AssumptionTableSummary[]
+  notice: string
+}
+
+export type TableLookupRequest = {
+  coordinates: Record<string, number | string>
+  interpolation?: 'STEP_FLOOR' | 'STEP_NEAREST' | 'LINEAR' | 'BILINEAR' | 'MULTILINEAR'
+  boundary_policy?: 'FAIL_CLOSED' | 'CLAMP_TO_BOUNDS' | 'EXTRAPOLATE_FLAT'
+}
+
+export type TableLookupResponse = {
+  table_id: string
+  coordinates: Record<string, number | string>
+  value: number
+  interpolation_used: string
+  boundary_policy_used: string
+  fingerprint_verified: boolean
+  is_synthetic: boolean
+  classification: string
+}
+
+export type MortalityTablesResponse = { mortality_tables: AssumptionTableSummary[] }
+
+export type MortalityProjectionRequest = {
+  table_id: string
+  attained_age: number
+  sex: string
+  base_year: number
+  projection_year: number
+  improvement_table_id?: string | null
+  base_qx?: number | null
+  mode?: 'FIXED_ATTAINED_AGE' | 'GENERATIONAL'
+  terminal_age?: number | null
+}
+
+export type MortalityProjectionResponse = {
+  base_qx: number
+  projected_qx: number
+  attained_age: number
+  sex: string
+  base_year: number
+  projection_year: number
+  mode: string
+  method: 'MP_MATRIX' | 'SCALE_G2' | 'UNADJUSTED_BASE' | string
+  terminal_age: number | null
+  is_synthetic: boolean
+  governance_notice: string
+}
+
+export type MonthlyDecrementRequest = {
+  annual_qx: number
+  method?: 'constant_force' | 'udd' | string
+  month_index?: number
+}
+
+export type MonthlyDecrementResponse = {
+  annual_qx: number
+  method: string
+  month_index: number
+  monthly_decrement: number
+}
+
+export type YieldCurveSummary = {
+  curve_id: string
+  curve_type: string
+  compounding: string
+  source_reference: string
+  effective_date: string
+  min_tenor: number
+  max_tenor: number
+  point_count: number
+  tenors: number[]
+  rates: number[]
+  is_synthetic: boolean
+  is_production_approved: boolean
+  classification: string
+  approval_authority: string | null
+  governance_notice: string
+}
+
+export type YieldCurvesResponse = { curves: YieldCurveSummary[] }
+
+export type YieldCurveDetail = Omit<YieldCurveSummary, 'min_tenor' | 'max_tenor' | 'point_count' | 'tenors' | 'rates'> & {
+  methodology: string
+  points: { tenor_years: number; rate: number; discount_factor: number | null }[]
+}
+
+export type DiscountFactorRequest = { tenor_years: number }
+
+export type DiscountFactorResponse = {
+  curve_id: string
+  tenor_years: number
+  interpolated_rate: number
+  discount_factor: number
+  curve_type: string
+  compounding: string
+  is_synthetic: boolean
+}
+
+export type BaselineLapseRequest = {
+  duration: number
+  early_duration_rates?: number[]
+  expiration_shock_rate?: number
+  post_shock_rate?: number
+  ultimate_rate?: number
+  grading_years?: number
+}
+
+export type BaselineLapseResponse = {
+  duration: number
+  baseline_lapse_rate: number
+  surrender_period_years: number
+  shock_duration: number
+  is_synthetic: boolean
+  governance_notice: string
+}
+
+export type DynamicLapseRequest = {
+  base_lapse: number
+  market_rate: number
+  contract_rate: number
+  buffer?: number
+  threshold?: number
+  alpha?: number
+  beta?: number
+  max_lapse_rate?: number
+}
+
+export type DynamicLapseResponse = {
+  base_lapse: number
+  market_rate: number
+  contract_rate: number
+  spread: number
+  dynamic_multiplier: number
+  effective_lapse_rate: number
+  max_lapse_rate: number
+  is_synthetic: boolean
+  governance_notice: string
+}
+
+export type InputTableRecordsResponse = {
+  table_id: string
+  total: number
+  limit: number
+  offset: number
+  columns: string[]
+  records: Record<string, number | string | null>[]
+}
+
+// =============================================================================
+// Valuation Detail & Rollforward Summary — CONV-05 (handoff §2B / §3)
+// =============================================================================
+
+export type ValuationDetailResponse = {
+  run_id: string
+  project_id: string
+  status: string
+  is_valuation_run: boolean
+  has_valuation_detail: boolean
+  methodology: string | null
+  basis: string | null
+  valuation_date: string | null
+  discount_curve_fingerprint?: string | null
+  configuration?: Record<string, unknown>
+  summary_results?: Record<string, unknown>
+  headline?: Record<string, unknown>
+  totals?: Record<string, unknown>
+  notice?: string
+  created_at?: string
+  completed_at?: string | null
+}
+
+export type RollforwardCohortEvaluation = {
+  cohort_id: string
+  opening_balance: number
+  sum_movements: number
+  expected_closing_balance: number
+  actual_closing_balance: number
+  arithmetic_difference: number
+  tolerance: number
+  recomputed_continuity_verified: boolean
+  stored_continuity_flag: boolean
+  is_tampered: boolean
+}
+
+export type RollforwardSummaryItem = {
+  id: string
+  run_id: string
+  project_id: string
+  cohort_id: string
+  methodology: string | null
+  basis: string | null
+  currency: string
+  component_name: string
+  component_order: number
+  is_movement: boolean
+  opening_balance: number
+  movement_amount: number
+  closing_balance: number
+  stored_continuity_flag: boolean
+  continuity_difference: number
+  trace_identifier: string | null
+  created_at: string
+}
+
+export type RollforwardSummaryResponse = {
+  run_id: string
+  project_id: string
+  count: number
+  stored_continuity_verified: boolean | null
+  recomputed_continuity_verified: boolean | null
+  is_tampered_or_forged: boolean
+  max_continuity_difference: number
+  tolerance: number
+  cohort_evaluations: Record<string, RollforwardCohortEvaluation>
+  items: RollforwardSummaryItem[]
+}
+
+// =============================================================================
+// M5 Governance entities — rollforward templates/jobs, reports, derived data
+// (handoff §2C)
+// =============================================================================
+
+export type RollforwardStep = {
+  id: string
+  template_id?: string
+  job_id?: string | null
+  template_step_id?: string | null
+  step_key: string
+  name: string
+  step_type: string
+  sequence: number
+  status?: string
+  configuration: Record<string, unknown>
+  result?: Record<string, unknown> | null
+  started_at?: string | null
+  completed_at?: string | null
+  created_at?: string
+  updated_at?: string
+}
+
+export type RollforwardTemplate = {
+  id: string
+  project_id: string
+  name: string
+  description?: string | null
+  version_number: number
+  parent_template_id?: string | null
+  model_version_id: string
+  status: 'draft' | 'published' | 'archived' | string
+  configuration: Record<string, unknown>
+  created_by?: string | null
+  updated_by?: string | null
+  published_by?: string | null
+  published_at?: string | null
+  created_at?: string
+  updated_at?: string
+  steps?: RollforwardStep[]
+}
+
+export type RollforwardTemplatesResponse = { templates: RollforwardTemplate[] }
+
+export type RollforwardTemplateCreateRequest = {
+  name: string
+  description?: string | null
+  model_version_id: string
+  configuration?: Record<string, unknown>
+  steps?: { step_key: string; name: string; step_type: string; sequence?: number; configuration?: Record<string, unknown> }[]
+}
+
+export type RollforwardJob = {
+  id: string
+  project_id: string
+  template_id: string
+  name: string
+  status: 'draft' | 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | string
+  from_date: string
+  to_date: string
+  run_set_id?: string | null
+  parameters: Record<string, unknown>
+  created_by?: string | null
+  updated_by?: string | null
+  started_at?: string | null
+  completed_at?: string | null
+  created_at?: string
+  updated_at?: string
+  steps?: RollforwardStep[]
+}
+
+export type RollforwardJobsResponse = { jobs: RollforwardJob[] }
+
+export type RollforwardJobCreateRequest = {
+  template_id: string
+  name: string
+  from_date: string
+  to_date: string
+  parameters?: Record<string, unknown>
+}
+
+export type GovernanceReport = {
+  id: string
+  project_id: string
+  name: string
+  report_type: string
+  description?: string | null
+  version_number: number
+  parent_report_id?: string | null
+  status: 'draft' | 'published' | 'archived' | string
+  definition: Record<string, unknown>
+  artifact_uri?: string | null
+  artifact_fingerprint?: string | null
+  created_by?: string | null
+  updated_by?: string | null
+  published_by?: string | null
+  published_at?: string | null
+  created_at?: string
+  updated_at?: string
+}
+
+export type ReportsListResponse = { reports: GovernanceReport[] }
+
+export type ReportCreateRequest = {
+  name: string
+  report_type: string
+  description?: string | null
+  definition?: Record<string, unknown>
+}
+
+export type DerivedDataset = {
+  id: string
+  project_id: string
+  name: string
+  dataset_type: string
+  description?: string | null
+  version_number: number
+  parent_dataset_id?: string | null
+  status: 'draft' | 'published' | 'archived' | string
+  source_run_ids: string[]
+  schema: Record<string, unknown>
+  storage_uri?: string | null
+  storage_backend?: string | null
+  file_format?: string | null
+  row_count?: number | null
+  fingerprint?: string | null
+  created_by?: string | null
+  updated_by?: string | null
+  published_by?: string | null
+  published_at?: string | null
+  created_at?: string
+  updated_at?: string
+}
+
+export type DerivedDatasetsResponse = { derived_datasets: DerivedDataset[] }
+
+export type DerivedDatasetCreateRequest = {
+  name: string
+  dataset_type: string
+  description?: string | null
+  source_run_ids?: string[]
+  schema?: Record<string, unknown>
+  storage_uri?: string | null
+  storage_backend?: string | null
+  file_format?: string | null
+  row_count?: number | null
+  fingerprint?: string | null
+}
+
+// =============================================================================
+// Run cancel/retry, model lifecycle, project archive (handoff §2D / §2E)
+// =============================================================================
+
+export type RunActionResponse = ApiRun
+
+export type ModelReviewRequest = { reason?: string | null }
+
+export type ModelVersionVariableUpdate = {
+  display_name?: string | null
+  description?: string | null
+  unit?: string | null
+  required?: boolean | null
+  default_value?: unknown
+  source?: Record<string, unknown> | null
+  allow_scenario_override?: boolean | null
+}
+
+export type PublishedOutputUpdateRequest = {
+  display_name?: string | null
+  unit?: string | null
+  dimension?: string | null
+  aggregation?: string | null
+  description?: string | null
+  sort_order?: number | null
+}
+
+export type ProjectArchiveRequest = { reason: string }
+
+// =============================================================================
+// Import session log, asset positions, global variable catalog (handoff §2E)
+// =============================================================================
+
+export type ImportSessionLogResponse = {
+  session_id?: string
+  events: {
+    id?: number | string
+    event?: string
+    action?: string
+    level?: string
+    message?: string
+    detail?: Record<string, unknown> | null
+    actor?: string | null
+    created_at?: string
+    timestamp?: string
+  }[]
+}
+
+export type AssetPosition = {
+  id: string
+  project_id: string
+  product_id: string
+  as_of_date: string
+  asset_class: string
+  security_id: string | null
+  market_value: string | number
+  currency: string
+  attributes: Record<string, unknown>
+  created_by?: string | null
+  updated_by?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type AssetPositionListResponse = {
+  positions: AssetPosition[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export type AssetPositionCreateRequest = {
+  product_id: string
+  as_of_date: string
+  asset_class: string
+  security_id?: string | null
+  market_value: number | string
+  currency?: string
+  attributes?: Record<string, unknown>
+}
+
+export type AssetPositionUpdateRequest = Partial<Omit<AssetPositionCreateRequest, 'product_id'> & { product_id: string | null }>
+
+export type GlobalVariableDefinition = {
+  id: string
+  name: string
+  label?: string | null
+  kind: 'input' | 'assumption' | 'factor' | 'formula' | 'output' | 'lookup' | 'manual' | 'prior_output' | 'scenario' | 'context' | 'valuation' | string
+  data_type: 'number' | 'string' | 'boolean' | 'date' | 'vector' | 'table' | string
+  source?: Record<string, unknown> | null
+  dependencies?: string[]
+  required?: boolean
+  default_value?: unknown
+  product_applicability?: string[]
+  basis_applicability?: string[]
+  description?: string | null
+  status?: 'valid' | 'invalid' | 'missing_dependency' | 'circular_reference' | string
+}

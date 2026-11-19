@@ -1,17 +1,20 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  Activity, ArrowRight, Bell, Check, ChevronsUpDown, ClipboardList,
-  Copy, Cpu, Database, History, Link, Save,
-  Settings2, Shield, UserRoundPlus, Users, X,
+  Activity, AlertCircle, Archive, ArrowRight, Bell, Check, ChevronsUpDown, ClipboardList,
+  Copy, Cpu, Database, History, Link, RefreshCw, Save,
+  Settings2, Shield, UserRoundPlus, Users, Variable, Warehouse, X,
 } from 'lucide-react'
 import { useApi } from '../../api/ApiProvider'
 import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
 import { canEditProjectSettings } from '../../api/permissions'
-import type { AuditLogListResponse } from '../../types/mentoramp-api'
+import type { AuditLogListResponse, DashboardStatsResponse, ProjectArchiveRequest } from '../../types/mentoramp-api'
+import { AssetPositionsPanel } from './AssetPositionsPanel'
+import { VariableCatalogPanel } from './VariableCatalogPanel'
 import './admin-settings.css'
+import './admin-extras.css'
 
-type SettingSection = 'Workspace overview' | 'Members & permissions' | 'Compute resources' | 'Integrations' | 'Project defaults' | 'Audit history'
+type SettingSection = 'Workspace overview' | 'Members & permissions' | 'Compute resources' | 'Integrations' | 'Project defaults' | 'Audit history' | 'Asset positions' | 'Variable catalog'
 type Member = { user_id: string; email: string | null; full_name: string | null; role: string; created_at: string }
 type MembersResponse = { members: Member[]; total: number }
 type SystemStatus = { status: string; app: string; version: string; app_env: string; database: { status: string; latency_ms: number | null }; engine: { registered_functions: number; products: string[]; execution_backend: string; engine_version: string }; time: string }
@@ -26,11 +29,13 @@ const sections: { title: SettingSection; icon: typeof Settings2 }[] = [
   { title: 'Integrations', icon: Link },
   { title: 'Project defaults', icon: ClipboardList },
   { title: 'Audit history', icon: History },
+  { title: 'Asset positions', icon: Warehouse },
+  { title: 'Variable catalog', icon: Variable },
 ]
 
 export function AdminSettings({ onNotify }: { onNotify: (message: string) => void }) {
   const [section, setSection] = useState<SettingSection>('Workspace overview')
-  const { projectId, project } = useWorkspace()
+  const { projectId, project, refetchProjects } = useWorkspace()
   const { request, user } = useApi()
   const canEditSettings = canEditProjectSettings(user?.roles ?? [])
   const isAdmin = (user?.roles ?? []).some(role => role.toLowerCase() === 'admin')
@@ -38,6 +43,7 @@ export function AdminSettings({ onNotify }: { onNotify: (message: string) => voi
   const membersQuery = useApiQuery<MembersResponse>(projectId ? `/v1/projects/${projectId}/members` : null)
   const statusQuery = useApiQuery<SystemStatus>('/v1/system/status')
   const usersQuery = useApiQuery<UsersResponse>(isAdmin ? '/v1/users/' : null)
+  const statsQuery = useApiQuery<DashboardStatsResponse>(projectId ? `/v1/dashboard/stats?project_id=${encodeURIComponent(projectId)}` : null)
   const [auditEntity, setAuditEntity] = useState('')
   const [auditActor, setAuditActor] = useState('')
   const [auditOffset, setAuditOffset] = useState(0)
@@ -63,6 +69,10 @@ export function AdminSettings({ onNotify }: { onNotify: (message: string) => voi
   const [userBusy, setUserBusy] = useState(false)
   const [userError, setUserError] = useState('')
   const [userNotice, setUserNotice] = useState('')
+  const [archiveReason, setArchiveReason] = useState('')
+  const [archiveBusy, setArchiveBusy] = useState(false)
+  const [archiveError, setArchiveError] = useState('')
+  const [archiveNotice, setArchiveNotice] = useState('')
   useEffect(() => { setName(liveProject?.name ?? ''); setDescription(liveProject?.description ?? '') }, [liveProject?.id, liveProject?.name, liveProject?.description])
   const changed = Boolean(liveProject && (name !== liveProject.name || description !== (liveProject.description ?? '')))
   const saveSettings = async () => {
@@ -74,6 +84,28 @@ export function AdminSettings({ onNotify }: { onNotify: (message: string) => voi
       onNotify('Project name and description saved')
     } catch (error) { setSaveError(error instanceof Error ? error.message : 'Could not save project details.') }
     finally { setSaving(false) }
+  }
+  const archiveProject = async () => {
+    if (!canEditSettings || !projectId || !liveProject || archiveBusy) return
+    if (!archiveReason.trim()) { setArchiveError('Enter the reason this project is being archived.'); return }
+    const confirmed = window.confirm(`Archive "${liveProject.name}"?\n\nArchiving keeps every governed record for audit but removes the project from the active workspace list and blocks new imports, registry writes, and runs.`)
+    if (!confirmed) return
+    setArchiveBusy(true)
+    setArchiveError('')
+    setArchiveNotice('')
+    try {
+      const body: ProjectArchiveRequest = { reason: archiveReason.trim() }
+      await request(`/v1/projects/${encodeURIComponent(projectId)}/archive`, { method: 'POST', body: JSON.stringify(body) })
+      const archivedName = liveProject.name
+      setArchiveReason('')
+      setArchiveNotice(`${archivedName} is archived. It no longer appears in the active project list and the backend rejects further writes to it; models, datasets, runs, and reports remain available for audit.`)
+      onNotify('Project archived')
+      refetchProjects()
+    } catch (error) {
+      setArchiveError(error instanceof Error ? error.message : 'Could not archive this project.')
+    } finally {
+      setArchiveBusy(false)
+    }
   }
   const audit = () => {
     if (!isAdmin) {
@@ -176,6 +208,19 @@ export function AdminSettings({ onNotify }: { onNotify: (message: string) => voi
             <header className="admin-panel-heading"><h3>Workspace overview</h3><div className="admin-health-pill"><span><Check size={15} /></span><div><b>{status?.status ?? (statusQuery.loading ? 'Checking system status' : 'System status unavailable')}</b><small>{status ? `${status.app} · ${status.version}` : statusQuery.error?.message ?? 'Live service status is not available.'}</small></div></div></header>
             <dl className="admin-overview-list"><div><dt>Workspace name</dt><dd><input aria-label="Project name" disabled={!canEditSettings} value={name} onChange={event => setName(event.target.value)} /></dd></div><div><dt>Project ID</dt><dd>{liveProject?.id ?? 'Unavailable'}{liveProject?.id && <button aria-label="Copy project ID" onClick={() => { void navigator.clipboard?.writeText(liveProject.id); onNotify('Project ID copied') }}><Copy size={16} /></button>}</dd></div><div><dt>Environment</dt><dd><span className="admin-production-tag">{status?.app_env ?? 'Unavailable'}</span></dd></div><div><dt>Region</dt><dd>Not provided by the API</dd></div><div><dt>Created</dt><dd>{liveProject?.created_at ? new Date(liveProject.created_at).toLocaleString() : 'Unavailable'}</dd></div><div><dt>Owner</dt><dd>{owner?.full_name || owner?.email || 'Owner not listed'}</dd></div><div><dt>Description</dt><dd><input aria-label="Project description" disabled={!canEditSettings} value={description} onChange={event => setDescription(event.target.value)} placeholder="No description" /></dd></div></dl>
             {saveError && <p role="alert">{saveError}</p>}
+            {projectId ? <WorkspaceDashboardStats query={statsQuery} /> : <div className="admin-stats-error"><AlertCircle size={14} /><span>Select a project to load live dashboard statistics.</span></div>}
+            {liveProject && <section className="admin-panel admin-archive-panel is-nested">
+              <header className="admin-panel-heading"><h3><Archive size={17} />Archive project</h3><span className="admin-production-tag">projects:write</span></header>
+              <p>Archiving retires <b>{liveProject.name}</b> from the active workspace while keeping every governed model, dataset, run, and report for audit.</p>
+              {canEditSettings ? <>
+                <form className="admin-archive-form" onSubmit={event => { event.preventDefault(); void archiveProject() }}>
+                  <label htmlFor="project-archive-reason">Archive reason<textarea id="project-archive-reason" rows={3} maxLength={1000} value={archiveReason} onChange={event => setArchiveReason(event.target.value)} placeholder="Why is this project being archived? The reason is stored on the project and in the audit log." /></label>
+                  <div className="admin-archive-actions"><button className="admin-archive-button" type="submit" disabled={archiveBusy || !archiveReason.trim()}><Archive size={15} />{archiveBusy ? 'Archiving…' : 'Archive project'}</button><span className="admin-archive-note">POST /v1/projects/{projectId ?? '—'}/archive</span></div>
+                </form>
+                {archiveError && <p role="alert" className="admin-extras-error"><AlertCircle size={14} /><span>{archiveError}</span></p>}
+                {archiveNotice && <p role="status" className="admin-extras-notice admin-archive-success"><Check size={14} /><span>{archiveNotice}</span></p>}
+              </> : <p className="admin-extras-readonly"><Shield size={14} />Only project administrators can archive this project. Ask a project owner to retire the workspace.</p>}
+            </section>}
           </section>
 
           <section className="admin-panel admin-members-panel">
@@ -259,9 +304,34 @@ export function AdminSettings({ onNotify }: { onNotify: (message: string) => voi
           </div>
         </div>
         {section === 'Audit history' && isAdmin && <section className="admin-panel admin-audit-detail"><header className="admin-panel-heading"><h3>Audit history</h3><button className="admin-small-button" onClick={() => auditQuery.refetch()}>Refresh</button></header><div className="admin-audit-filters"><label>Entity type<input value={auditEntity} onChange={event => { setAuditEntity(event.target.value); setAuditOffset(0) }} placeholder="e.g. model_version" /></label><label>Actor user ID<input value={auditActor} onChange={event => { setAuditActor(event.target.value); setAuditOffset(0) }} placeholder="User ID" /></label></div><p>Showing {auditEntries.length} of {auditQuery.data?.total ?? 0} newest audit entries.</p>{auditQuery.error && <p role="alert" className="admin-inline-error">{auditQuery.error.message}</p>}{auditQuery.loading && <p>Loading audit history…</p>}{auditEntries.map(entry => <article key={entry.id}><div><b>{entry.action}</b><span>{new Date(entry.created_at).toLocaleString()} · {entry.entity_type} {entry.entity_id}</span></div><small>Actor: {entry.actor_user_id ?? 'System'}</small><details><summary>Before / after / context</summary><pre>{JSON.stringify({ before_state: entry.before_state, after_state: entry.after_state, context: entry.context }, null, 2)}</pre></details></article>)}<div className="admin-audit-pagination"><button className="admin-small-button" disabled={auditOffset === 0 || auditQuery.loading} onClick={() => setAuditOffset(offset => Math.max(0, offset - 10))}>Previous</button><span>{auditOffset + 1}–{auditOffset + auditEntries.length} of {auditQuery.data?.total ?? 0}</span><button className="admin-small-button" disabled={auditQuery.loading || auditOffset + auditEntries.length >= (auditQuery.data?.total ?? 0)} onClick={() => setAuditOffset(offset => offset + 10)}>Next</button></div></section>}
-        {section !== 'Workspace overview' && <div className="admin-section-notice"><Activity size={17} /><span><b>{section}</b><small>{section === 'Audit history' ? isAdmin ? 'Viewing entries from /v1/audit-logs/.' : 'Audit history requires a platform administrator role.' : 'This section is wired to the project and member APIs that are available in the backend.'}</small></span><button onClick={() => setSection('Workspace overview')} aria-label="Return to workspace overview"><X size={16} /></button></div>}
+        {section === 'Asset positions' && <AssetPositionsPanel onNotify={onNotify} />}
+        {section === 'Variable catalog' && <VariableCatalogPanel onNotify={onNotify} />}
+        {section !== 'Workspace overview' && section !== 'Asset positions' && section !== 'Variable catalog' && <div className="admin-section-notice"><Activity size={17} /><span><b>{section}</b><small>{section === 'Audit history' ? isAdmin ? 'Viewing entries from /v1/audit-logs/.' : 'Audit history requires a platform administrator role.' : 'This section is wired to the project and member APIs that are available in the backend.'}</small></span><button onClick={() => setSection('Workspace overview')} aria-label="Return to workspace overview"><X size={16} /></button></div>}
       </div>
     </div>
+  </div>
+}
+
+function WorkspaceDashboardStats({ query }: { query: { data: DashboardStatsResponse | null; error: Error | null; loading: boolean; refetch: () => void } }) {
+  const stats = query.data
+  if (query.loading && !stats) return <div className="admin-stats-loading"><RefreshCw size={14} className="admin-extras-spin" />Loading live dashboard statistics…</div>
+  if (!stats) return <div className="admin-stats-error" role="alert"><AlertCircle size={14} /><span>{query.error?.message ?? 'No dashboard statistics were returned for this project.'}</span><button onClick={query.refetch}>Retry</button></div>
+  const runStatuses = stats.runs_by_status ?? []
+  const assetClasses = stats.assets_by_class ?? []
+  const currencyTotals = stats.currency_totals ?? []
+  const assetTotal = assetClasses.reduce((sum, item) => sum + (Number.isFinite(item.value) ? item.value : 0), 0)
+  const amount = (value: number, currency?: string) => `${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ''}`
+  return <div className="admin-stats-strip">
+    <div className="admin-stats-item"><span>PRODUCTS</span><b>{stats.product_count}</b><small>{stats.active_product_count} active</small></div>
+    <div className="admin-stats-item"><span>RUNS</span><b>{stats.run_count}</b><small>executions in this project</small></div>
+    <div className="admin-stats-item"><span>IN-FORCE FILES</span><b>{stats.inforce_file_count}</b><small>{stats.policy_record_count} policy records</small></div>
+    <div className="admin-stats-item"><span>ASSETS AS OF</span><b>{stats.asset_as_of_date ?? '—'}</b><small>{assetClasses.length ? `${assetClasses.length} asset class${assetClasses.length === 1 ? '' : 'es'}` : 'No asset positions recorded'}</small></div>
+    {runStatuses.length > 0 && <div className="admin-stats-extra"><div className="admin-stats-pills"><span>Runs by status</span>{runStatuses.map(item => <i key={item.name} className={`admin-stats-pill is-${item.name}`}>{item.name.replaceAll('_', ' ')} · {item.count}</i>)}</div></div>}
+    {(assetClasses.length > 0 || currencyTotals.length > 0) && <div className="admin-stats-extra"><div className="admin-stats-assets">
+      <header><span>Assets by class{stats.asset_as_of_date ? ` · as of ${stats.asset_as_of_date}` : ''}</span><b>{assetClasses.length ? amount(assetTotal, assetClasses[0]?.currency) : '—'}</b></header>
+      {assetClasses.length > 0 && <ul>{assetClasses.map(item => <li key={item.name}><i>{item.name}</i>{amount(item.value, item.currency)}</li>)}</ul>}
+      {currencyTotals.length > 0 && <ul>{currencyTotals.map(item => <li key={item.name}><i>{item.name}</i>{amount(item.value)}</li>)}</ul>}
+    </div></div>}
   </div>
 }
 

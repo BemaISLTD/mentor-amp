@@ -1,0 +1,10 @@
+.governance-badge { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 3px 9px; font-size: 10px; font-weight: 700; line-height: 1.4; white-space: nowrap; }
+.governance-badge-synthetic { border: 1px solid #f2d28a; background: #fff6dc; color: #82520a; }
+.governance-badge-draft { border-color: #c9d4e2; background: #f2f6fb; color: #51637c; }
+.governance-badge-production { border: 1px solid #bfe3c8; background: #eefaf1; color: #1f6b36; }
+.governance-banner { display: flex; align-items: flex-start; gap: 9px; border: 1px solid #f2d28a; border-radius: 9px; background: #fff6dc; color: #82520a; padding: 10px 12px; font-size: 11px; line-height: 1.55; }
+.governance-banner svg { flex: none; margin-top: 1px; }
+.governance-alert { display: flex; align-items: flex-start; gap: 10px; border: 1px solid #e8b4b4; border-radius: 9px; background: #fdf0ef; color: #8f2b1e; padding: 12px 14px; font-size: 11px; line-height: 1.6; }
+.governance-alert svg { flex: none; margin-top: 1px; }
+.governance-ok { display: flex; align-items: flex-start; gap: 8px; border: 1px solid #bfe3c8; border-radius: 9px; background: #eefaf1; color: #1f6b36; padding: 10px 12px; font-size: 11px; line-height: 1.55; }
+.governance-ok svg { flex: none; margin-top: 1px; }

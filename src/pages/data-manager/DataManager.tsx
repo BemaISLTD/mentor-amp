@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import {
   AlertCircle, ArrowRight, Check, CheckCircle2, ClipboardCheck, CloudUpload,
-  Database, Download, FileCheck2, FileSpreadsheet, History, Info, LockKeyhole, RefreshCw,
+  ChevronDown, ChevronUp, Database, Download, FileCheck2, FileSpreadsheet, History, Info,
+  LockKeyhole, RefreshCw, ScrollText,
   ShieldCheck, Sparkles, Upload, XCircle,
 } from 'lucide-react'
 import { ApiError, useApi } from '../../api/ApiProvider'
@@ -19,6 +20,7 @@ import type {
   ImportMappingRequest,
   ImportSessionActionResponse,
   ImportSessionCreateRequest,
+  ImportSessionLogResponse,
   ImportValidationResponse,
   MappingProfileCreateRequest,
 } from '../../types/mentoramp-api'
@@ -80,6 +82,13 @@ type HistoryResponse = {
   items?: ImportSession[]
   total?: number
 }
+
+type ImportLogEvent = ImportSessionLogResponse['events'][number] & {
+  actor_user_id?: string | null
+  details?: Record<string, unknown> | null
+}
+
+type ImportSessionLogPayload = Omit<ImportSessionLogResponse, 'events'> & { events?: ImportLogEvent[] }
 
 type MappingProfilesResponse = MappingProfile[] | { mapping_profiles?: MappingProfile[]; profiles?: MappingProfile[]; items?: MappingProfile[] }
 
@@ -297,6 +306,27 @@ function productPreviewFindings(
   return findings
 }
 
+const logActionOf = (event: ImportLogEvent) => (event.action ?? event.event ?? 'event').replaceAll('_', ' ')
+const logActorOf = (event: ImportLogEvent) => event.actor ?? event.actor_user_id ?? 'System'
+const logTimeOf = (event: ImportLogEvent) => event.timestamp ?? event.created_at ?? null
+const logLevelOf = (event: ImportLogEvent) => {
+  const explicit = (event.level ?? '').toLowerCase()
+  if (explicit) return explicit
+  const source = event.details ?? event.detail ?? {}
+  if (Number(source.error_count ?? source.errors ?? 0) > 0) return 'error'
+  if (Number(source.warning_count ?? source.warnings ?? 0) > 0) return 'warning'
+  return 'info'
+}
+const logSummaryOf = (event: ImportLogEvent) => {
+  if (event.message?.trim()) return event.message.trim()
+  const parts = Object.entries(event.details ?? event.detail ?? {}).flatMap(([key, value]) => {
+    if (value == null) return []
+    const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
+    return [`${key}: ${text.length > 48 ? `${text.slice(0, 48)}…` : text}`]
+  })
+  return parts.length ? parts.slice(0, 4).join(' · ') : 'No additional details were recorded for this event.'
+}
+
 function historyItems(history: HistoryResponse | null) {
   return history?.import_sessions ?? history?.sessions ?? history?.items ?? []
 }
@@ -342,6 +372,7 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
   const [datasetRecord, setDatasetRecord] = useState<Dataset | null>(null)
   const [recordOffset, setRecordOffset] = useState(0)
   const [recordsOpen, setRecordsOpen] = useState(false)
+  const [logOpen, setLogOpen] = useState(false)
   const [rejectReason, setRejectReason] = useState('')
   const [busyAction, setBusyAction] = useState('')
   const [error, setError] = useState('')
@@ -357,6 +388,8 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
   const sessionId = session?.id ?? null
   const category = session?.category ?? kind
   const previewQuery = useApiQuery<PreviewResponse>(sessionId ? `/v1/import-sessions/${sessionId}/preview` : null)
+  const sessionLogQuery = useApiQuery<ImportSessionLogPayload>(logOpen && sessionId ? `/v1/import-sessions/${sessionId}/log` : null)
+  const logEvents = sessionLogQuery.data?.events ?? []
   const issuesQuery = useApiQuery<IssuesResponse>(validationRunId ? `/v1/validation-runs/${validationRunId}/issues` : null)
   const rejectedQuery = useApiQuery<IssuesResponse>(validationRunId ? `/v1/validation-runs/${validationRunId}/rejected-records?limit=50&offset=0` : null)
   const mappingProfilesQuery = useApiQuery<MappingProfilesResponse>(
@@ -599,6 +632,7 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
 
   const resetSession = () => {
     setSession(null)
+    setLogOpen(false)
     setFile(null)
     setMapping({})
     setValidationRunId('')
@@ -717,11 +751,22 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
               <label className="data-manager-checkbox"><input type="checkbox" checked={scenarioStructuralOnly} onChange={event => setScenarioStructuralOnly(event.target.checked)} />Structural-only validation</label>
             </>}
           </div>}
-          {session ? <div className="data-manager-session-strip"><div><span className="data-manager-session-id">ACTIVE SESSION</span><b>{session.id}</b></div><span className={`data-manager-status status-${sessionStatus || 'draft'}`}>{displayStatus(session.status)}</span>{uploadAllowed && <button className="data-manager-link-button" onClick={resetSession}>Start another <ArrowRight size={14} /></button>}</div> : <div className="data-manager-start-row"><span><Info size={15} />Create a session to reserve an auditable import workspace.</span>{uploadAllowed && <button className="data-manager-primary-button" disabled={!canStartSession || Boolean(busyAction)} onClick={() => void createSession()}><ClipboardCheck size={17} />{busyAction === 'Creating session' ? 'Creating…' : 'Start import session'}</button>}</div>}
+          {session ? <div className="data-manager-session-strip"><div><span className="data-manager-session-id">ACTIVE SESSION</span><b>{session.id}</b></div><span className={`data-manager-status status-${sessionStatus || 'draft'}`}>{displayStatus(session.status)}</span><button className={`data-manager-log-toggle ${logOpen ? 'is-open' : ''}`} aria-expanded={logOpen} onClick={() => setLogOpen(open => !open)}><ScrollText size={14} />Session log{logOpen && !sessionLogQuery.loading && !sessionLogQuery.error ? ` · ${logEvents.length}` : ''}{logOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>{uploadAllowed && <button className="data-manager-link-button" onClick={resetSession}>Start another <ArrowRight size={14} /></button>}</div> : <div className="data-manager-start-row"><span><Info size={15} />Create a session to reserve an auditable import workspace.</span>{uploadAllowed && <button className="data-manager-primary-button" disabled={!canStartSession || Boolean(busyAction)} onClick={() => void createSession()}><ClipboardCheck size={17} />{busyAction === 'Creating session' ? 'Creating…' : 'Start import session'}</button>}</div>}
           {!uploadAllowed && <p className="data-manager-permission-note"><LockKeyhole size={14} />Upload and commit actions require admin, actuary, or model_developer access.</p>}
         </section>
 
         {session && <>
+          {logOpen && <section className="data-manager-card data-manager-log-card">
+            <div className="data-manager-card-heading"><div><span className="data-manager-step-label">SESSION LOG</span><h2>Import session log</h2><p>Governed steps recorded by the backend for <strong>{session.id}</strong>: open, upload, mapping, validation, and commit.</p></div><button className="data-manager-icon-button" onClick={sessionLogQuery.refetch} aria-label="Refresh session log"><RefreshCw size={15} /></button></div>
+            {sessionLogQuery.loading && <div className="data-manager-loading"><RefreshCw size={15} className="data-manager-spin" />Loading session log…</div>}
+            {sessionLogQuery.error && <div className="data-manager-inline-error"><AlertCircle size={14} />Could not load the session log: {sessionLogQuery.error.message}</div>}
+            {!sessionLogQuery.loading && !sessionLogQuery.error && logEvents.length === 0 && <div className="data-manager-empty"><ScrollText size={18} /><span>No log events were recorded for this session yet.</span></div>}
+            {logEvents.length > 0 && <>
+              <div className="data-manager-preview-meta"><span><b>{logEvents.length}</b> events</span><span><b>{logEvents.filter(event => logLevelOf(event) === 'warning').length}</b> warnings</span><span><b>{logEvents.filter(event => logLevelOf(event) === 'error').length}</b> errors</span></div>
+              <ol className="data-manager-log-timeline">{logEvents.map((event, index) => { const time = logTimeOf(event); return <li key={String(event.id ?? `${event.action ?? 'event'}-${index}`)} className={`log-${logLevelOf(event)}`}><i className="data-manager-log-dot" aria-hidden="true" /><div><b>{logActionOf(event)}</b><p>{logSummaryOf(event)}</p><small>{time ? formatDate(time) : 'Time not recorded'} · actor {logActorOf(event)}</small></div></li> })}</ol>
+            </>}
+            <p className="data-manager-history-note"><History size={13} />Sourced live from GET /v1/import-sessions/{'{session_id}'}/log.</p>
+          </section>}
           <section className="data-manager-card">
             <div className="data-manager-card-heading"><div><span className="data-manager-step-label">STEP 02</span><h2>Upload source file</h2><p>Attach the source file to <strong>{session.id}</strong>. Original files remain linked to the import session.</p></div><CloudUpload size={22} className="data-manager-muted-icon" /></div>
             {uploadAllowed && <label className={`data-manager-dropzone ${file ? 'has-file' : ''}`} htmlFor="data-manager-file"><input id="data-manager-file" type="file" accept=".csv,.tsv,.xlsx,.parquet" disabled={Boolean(busyAction)} onChange={event => setFile(event.target.files?.[0] ?? null)} /><FileSpreadsheet size={25} /><span>{file ? file.name : sessionFileName ?? 'Choose CSV, TSV, XLSX, or Parquet'}</span><small>{file ? `${Math.max(1, Math.round(file.size / 1024))} KB · ready to upload` : 'Use a source export with stable column headers.'}</small></label>}

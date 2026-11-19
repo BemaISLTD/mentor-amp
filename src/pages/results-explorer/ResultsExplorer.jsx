@@ -32,9 +32,10 @@ import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
 import { getProductOutputs } from '../../data/productOutputs'
 import { IllustrativeBadge } from '../../components/ui/IllustrativeBadge'
+import { RollforwardPanel, ValuationDetailPanel } from '../../components/valuation/ValuationPanels'
 import './results-explorer.css'
 
-const resultTabs = ['Results Explorer', 'Run History', 'Compare runs', 'Driver / Variance']
+const resultTabs = ['Results Explorer', 'Run History', 'Compare runs', 'Driver / Variance', 'Valuation & Rollforward']
 
 export function ResultsExplorer({ onNotify, onCompareChange }) {
   const { projectId, activeProduct } = useWorkspace()
@@ -184,6 +185,14 @@ export function ResultsExplorer({ onNotify, onCompareChange }) {
             />
           )}
           {view === 'Driver / Variance' && <DriverVarianceView comparison={comparison} comparisonLoading={comparisonQuery.loading} comparisonError={comparisonQuery.error} formatValue={formatValue} />}
+          {view === 'Valuation & Rollforward' && (selectedRun ? (
+            <section className="flex min-w-0 flex-col gap-3.5">
+              <ValuationDetailPanel runId={selectedRun.id} />
+              <RollforwardPanel runId={selectedRun.id} />
+            </section>
+          ) : (
+            <section className="result-panel rounded-[10px] bg-white p-4">Select a run with available results to load its valuation detail and rollforward attribution.</section>
+          ))}
         </main>
 
         {view !== 'Compare setup' && view !== 'Compare results' && <aside className="results-right-rail flex flex-col gap-3.5">

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Archive, ArrowLeft, Box, CalendarDays, Check, ChevronRight, CircleAlert, GitCompare, LockKeyhole, Plus, RefreshCw, RotateCcw, Save, ShieldCheck, Workflow, X } from 'lucide-react'
+import { Fragment, useState } from 'react'
+import { Archive, ArrowLeft, Box, CalendarDays, Check, ChevronRight, CircleAlert, GitCompare, LockKeyhole, Pencil, Plus, RefreshCw, RotateCcw, Save, ShieldCheck, Trash2, Workflow, X } from 'lucide-react'
 import { useApi } from '../../api/ApiProvider'
 import { useApiQuery } from '../../api/useApiQuery'
 import { canApproveModels, hasPermission } from '../../api/permissions'
@@ -8,6 +8,34 @@ import './model-workspace.css'
 
 const statusLabel = status => (status ?? 'unknown').replaceAll('_', ' ')
 const reviewStatus = version => version?.status ?? (version?.is_current || version?.published_at ? 'published' : 'unknown')
+// Mirrors require_mutable_model_version on the backend: approved, published, superseded and current published versions refuse definition edits.
+const immutableVersionStates = ['approved', 'published', 'superseded']
+const defaultValueToText = value => value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value)
+const textToDefaultValue = text => {
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  if (trimmed === 'true') return true
+  if (trimmed === 'false') return false
+  const numeric = Number(trimmed)
+  return Number.isFinite(numeric) ? numeric : trimmed
+}
+const variableFormFields = [
+  { key: 'display_name', label: 'Display name', hint: 'Blank clears', maxLength: 255 },
+  { key: 'unit', label: 'Unit', hint: 'Optional', maxLength: 50 },
+  { key: 'default_value', label: 'Default value', hint: 'Number, true/false or text', maxLength: 200 },
+  { key: 'source', label: 'Source', hint: 'JSON · must keep the variable kind', maxLength: 400 },
+  { key: 'description', label: 'Description', type: 'textarea', wide: true },
+  { key: 'required', label: 'Required', type: 'checkbox' },
+  { key: 'allow_scenario_override', label: 'Allow scenario override', type: 'checkbox' },
+]
+const outputFormFields = [
+  { key: 'display_name', label: 'Display name', hint: 'Required', maxLength: 255 },
+  { key: 'unit', label: 'Unit', hint: 'Optional', maxLength: 50 },
+  { key: 'dimension', label: 'Dimension', hint: 'Optional', maxLength: 255 },
+  { key: 'aggregation', label: 'Aggregation', hint: 'e.g. sum · end_of_period', maxLength: 20 },
+  { key: 'sort_order', label: 'Sort order', type: 'number', hint: 'Whole number' },
+  { key: 'description', label: 'Description', type: 'textarea', wide: true },
+]
 export function ModelWorkspace({ model, onNotify, onCreateProjection, onBack, onOpenFormulaStudio }) {
   const { request, user } = useApi()
   const canEdit = hasPermission(user?.roles ?? [], 'registries:write')
@@ -25,6 +53,7 @@ export function ModelWorkspace({ model, onNotify, onCreateProjection, onBack, on
   const versionId = selectedVersion?.id
   const structureQuery = useApiQuery(versionId ? `/v1/model-versions/${encodeURIComponent(versionId)}/structure` : null)
   const variablesQuery = useApiQuery(versionId ? `/v1/model-versions/${encodeURIComponent(versionId)}/variables` : null)
+  const outputsQuery = useApiQuery(versionId ? `/v1/model-versions/${encodeURIComponent(versionId)}/published-outputs` : null)
   const [versionLabel, setVersionLabel] = useState('')
   const [changeSummary, setChangeSummary] = useState('')
   const [basis, setBasis] = useState('')
@@ -39,6 +68,11 @@ export function ModelWorkspace({ model, onNotify, onCreateProjection, onBack, on
   const [validationResult, setValidationResult] = useState(null)
   const [compareVersionId, setCompareVersionId] = useState('')
   const [compareOpen, setCompareOpen] = useState(false)
+  const [variableDraft, setVariableDraft] = useState(null)
+  const [outputDraft, setOutputDraft] = useState(null)
+  const [definitionBusy, setDefinitionBusy] = useState('')
+  const [variableError, setVariableError] = useState('')
+  const [outputError, setOutputError] = useState('')
   const notes = selectedVersion
     ? notesByVersion[selectedVersion.id] ?? selectedVersion.notes ?? ''
     : ''
@@ -146,6 +180,167 @@ export function ModelWorkspace({ model, onNotify, onCreateProjection, onBack, on
     }
   }
 
+  const startOutputEdit = output => {
+    setOutputError('')
+    setOutputDraft(current => current?.name === output.variable_name ? null : ({
+      name: output.variable_name,
+      display_name: output.display_name ?? '',
+      unit: output.unit ?? '',
+      dimension: output.dimension ?? '',
+      aggregation: output.aggregation ?? '',
+      sort_order: String(output.sort_order ?? 0),
+      description: output.description ?? '',
+    }))
+  }
+
+  const saveOutputEdit = async () => {
+    if (!definitionMutable || !versionId || !outputDraft || definitionBusy) return
+    const original = (outputsQuery.data?.outputs ?? []).find(item => item.variable_name === outputDraft.name)
+    if (!original) { setOutputError(`Published output ${outputDraft.name} is no longer listed for this version.`); return }
+    const displayName = outputDraft.display_name.trim()
+    const aggregation = outputDraft.aggregation.trim()
+    const unit = outputDraft.unit.trim()
+    const dimension = outputDraft.dimension.trim()
+    const description = outputDraft.description.trim()
+    if (!displayName) { setOutputError('Display name is required for a published output.'); return }
+    if (!aggregation) { setOutputError('Aggregation is required, for example sum or end_of_period.'); return }
+    const sortOrder = Number(outputDraft.sort_order.trim() || '0')
+    if (!Number.isInteger(sortOrder)) { setOutputError('Sort order must be a whole number.'); return }
+    const changes = {}
+    if (displayName !== (original.display_name ?? '')) changes.display_name = displayName
+    if (aggregation !== (original.aggregation ?? '')) changes.aggregation = aggregation
+    if (unit !== (original.unit ?? '')) changes.unit = unit || null
+    if (dimension !== (original.dimension ?? '')) changes.dimension = dimension || null
+    if (description !== (original.description ?? '')) changes.description = description || null
+    if (sortOrder !== (original.sort_order ?? 0)) changes.sort_order = sortOrder
+    if (!Object.keys(changes).length) { setOutputDraft(null); setOutputError(''); return }
+    setDefinitionBusy(`output:${outputDraft.name}`)
+    setOutputError('')
+    try {
+      await request(`/v1/model-versions/${encodeURIComponent(versionId)}/published-outputs/${encodeURIComponent(outputDraft.name)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(changes),
+      })
+      onNotify(`Published output ${outputDraft.name} updated.`)
+      setOutputDraft(null)
+      refreshVersionDependents()
+    } catch (error) {
+      setOutputError(error instanceof Error ? error.message : `Could not update published output ${outputDraft.name}.`)
+    } finally {
+      setDefinitionBusy('')
+    }
+  }
+
+  const removeOutput = async output => {
+    if (!definitionMutable || !versionId || definitionBusy) return
+    if (!window.confirm(`Remove ${output.variable_name} from the published output contract of ${selectedVersion.version_label}? Results and reports that expect it will lose the column.`)) return
+    setDefinitionBusy(`remove-output:${output.variable_name}`)
+    setOutputError('')
+    try {
+      await request(`/v1/model-versions/${encodeURIComponent(versionId)}/published-outputs/${encodeURIComponent(output.variable_name)}`, { method: 'DELETE' })
+      if (outputDraft?.name === output.variable_name) setOutputDraft(null)
+      onNotify(`Published output ${output.variable_name} removed.`)
+      refreshVersionDependents()
+    } catch (error) {
+      setOutputError(error instanceof Error ? error.message : `Could not remove published output ${output.variable_name}.`)
+    } finally {
+      setDefinitionBusy('')
+    }
+  }
+
+  const definitionMutable = Boolean(canEdit && selectedVersion
+    && !immutableVersionStates.includes(selectedVersion.status)
+    && !(selectedVersion.is_current && selectedVersion.published_at))
+  const definitionHint = !canEdit
+    ? 'Your role is read-only for model registries: editing variables and published outputs requires `registries:write` permission.'
+    : `This version is ${statusLabel(selectedVersion?.status)} and its definition contract is locked. Create a new draft version to edit variables or published outputs.`
+
+  const refreshVersionDependents = () => {
+    versionsQuery.refetch()
+    detailQuery.refetch()
+    structureQuery.refetch()
+    variablesQuery.refetch()
+    outputsQuery.refetch()
+  }
+
+  const startVariableEdit = variable => {
+    setVariableError('')
+    setVariableDraft(current => current?.name === variable.variable_name ? null : ({
+      name: variable.variable_name,
+      display_name: variable.display_name ?? '',
+      unit: variable.unit ?? '',
+      default_value: defaultValueToText(variable.default_value),
+      source: JSON.stringify(variable.source ?? {}),
+      description: variable.description ?? '',
+      required: Boolean(variable.required),
+      allow_scenario_override: Boolean(variable.allow_scenario_override),
+    }))
+  }
+
+  const saveVariableEdit = async () => {
+    if (!definitionMutable || !versionId || !variableDraft || definitionBusy) return
+    const original = (variablesQuery.data?.variables ?? []).find(item => item.variable_name === variableDraft.name)
+    if (!original) { setVariableError(`Variable ${variableDraft.name} is no longer listed for this version.`); return }
+    const changes = {}
+    const display = variableDraft.display_name.trim()
+    const unit = variableDraft.unit.trim()
+    const description = variableDraft.description.trim()
+    const defaultText = variableDraft.default_value.trim()
+    if (display !== (original.display_name ?? '')) changes.display_name = display || null
+    if (unit !== (original.unit ?? '')) changes.unit = unit || null
+    if (description !== (original.description ?? '')) changes.description = description || null
+    if (defaultText !== defaultValueToText(original.default_value)) changes.default_value = textToDefaultValue(variableDraft.default_value)
+    if (variableDraft.required !== Boolean(original.required)) changes.required = variableDraft.required
+    if (variableDraft.allow_scenario_override !== Boolean(original.allow_scenario_override)) changes.allow_scenario_override = variableDraft.allow_scenario_override
+    let sourceValue = null
+    try {
+      sourceValue = JSON.parse(variableDraft.source || '{}')
+    } catch (parseError) {
+      setVariableError('Source must be valid JSON, for example {"type":"input","column":"premium"}.')
+      return
+    }
+    if (JSON.stringify(sourceValue) !== JSON.stringify(original.source ?? {})) {
+      if (!sourceValue || typeof sourceValue !== 'object' || Array.isArray(sourceValue)) {
+        setVariableError('Source must be a JSON object that keeps the variable kind.')
+        return
+      }
+      changes.source = sourceValue
+    }
+    if (!Object.keys(changes).length) { setVariableDraft(null); setVariableError(''); return }
+    setDefinitionBusy(`variable:${variableDraft.name}`)
+    setVariableError('')
+    try {
+      await request(`/v1/model-versions/${encodeURIComponent(versionId)}/variables/${encodeURIComponent(variableDraft.name)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(changes),
+      })
+      onNotify(`Variable ${variableDraft.name} updated.`)
+      setVariableDraft(null)
+      refreshVersionDependents()
+    } catch (error) {
+      setVariableError(error instanceof Error ? error.message : `Could not update variable ${variableDraft.name}.`)
+    } finally {
+      setDefinitionBusy('')
+    }
+  }
+
+  const removeVariable = async variable => {
+    if (!definitionMutable || !versionId || definitionBusy) return
+    if (!window.confirm(`Remove ${variable.variable_name} from ${selectedVersion.version_label}? Formulas that reference it will fail validation.`)) return
+    setDefinitionBusy(`remove:${variable.variable_name}`)
+    setVariableError('')
+    try {
+      await request(`/v1/model-versions/${encodeURIComponent(versionId)}/variables/${encodeURIComponent(variable.variable_name)}`, { method: 'DELETE' })
+      if (variableDraft?.name === variable.variable_name) setVariableDraft(null)
+      onNotify(`Variable ${variable.variable_name} removed.`)
+      refreshVersionDependents()
+    } catch (error) {
+      setVariableError(error instanceof Error ? error.message : `Could not remove variable ${variable.variable_name}.`)
+    } finally {
+      setDefinitionBusy('')
+    }
+  }
+
   const published = Boolean(selectedVersion?.is_current || selectedVersion?.status === 'published')
   const selfApprovalForbidden = Boolean(user?.id && (
     (selectedVersion?.created_by && selectedVersion.created_by === user.id)
@@ -161,6 +356,7 @@ export function ModelWorkspace({ model, onNotify, onCreateProjection, onBack, on
 
   const structure = structureQuery.data
   const variables = variablesQuery.data?.variables ?? []
+  const outputs = outputsQuery.data?.outputs ?? []
   const formulaGroups = structure?.formula_groups ?? []
 
   return (
@@ -182,7 +378,7 @@ export function ModelWorkspace({ model, onNotify, onCreateProjection, onBack, on
           {onBack && <button className="mw-action-button" onClick={onBack}><ArrowLeft size={15} />Back to models</button>}
           {selectedVersion && <button className="mw-action-button" disabled={!canEdit || selectedVersion.status !== 'draft' || published || saveBusy} onClick={() => void runVersionAction('validate')}><ShieldCheck size={15} />{saveBusy ? 'Working…' : 'Validate model'}</button>}
           {selectedVersion && <button className="mw-action-button" onClick={() => onOpenFormulaStudio?.(modelId, selectedVersion.id)}><Workflow size={15} />Formula Studio</button>}
-          <button className="mw-action-button" onClick={() => { detailQuery.refetch(); versionsQuery.refetch(); if (versionId) { structureQuery.refetch(); variablesQuery.refetch() } }}><RefreshCw size={15} />Refresh</button>
+          <button className="mw-action-button" onClick={() => { detailQuery.refetch(); versionsQuery.refetch(); if (versionId) { structureQuery.refetch(); variablesQuery.refetch(); outputsQuery.refetch() } }}><RefreshCw size={15} />Refresh</button>
           <button className="mw-action-button mw-action-primary" onClick={onCreateProjection}>Create Projection Set<ChevronRight size={16} /></button>
         </div>
       </header>
@@ -254,7 +450,55 @@ export function ModelWorkspace({ model, onNotify, onCreateProjection, onBack, on
             {variablesQuery.loading && <p role="status">Loading variables…</p>}
             {variablesQuery.error && <p role="alert">Could not load variables: {variablesQuery.error.message}</p>}
             {(detail?.product_code ?? model?.product) === 'MYGA' && variables.some(variable => variable.variable_name === 'death_benefit') && <aside className="my-3 rounded-md border border-[#f0d9a0] bg-[#fff9e9] p-3 text-xs text-[#694b11]" role="note"><b>STATUS: NEEDS ACTUARIAL PRODUCT OWNER DECISION</b><p className="mt-1">Implemented baseline, Option B: <code>max(account_value_close, surrender_benefit)</code>. This formula is not a final approved actuarial rule.</p><p className="mt-1">Option A (account value) and the product-owner-specified Option C remain alternatives pending formal confirmation.</p></aside>}
-            <div className="mw-variable-table-wrap"><table className="mw-variable-table"><thead><tr><th>Variable</th><th>Kind / type</th><th>Unit</th><th>Required</th><th>Source</th></tr></thead><tbody>{variables.map(variable => <tr key={variable.id}><td><b>{variable.display_name}</b><small>{variable.variable_name} · {variable.description}</small></td><td>{variable.kind} / {variable.data_type}</td><td>{variable.unit ?? '—'}</td><td>{variable.required ? 'Yes' : 'No'}</td><td>{variable.source?.type ?? '—'}</td></tr>)}</tbody></table></div>
+            {selectedVersion && !definitionMutable && <p className="mw-permission-note">{definitionHint}</p>}
+            {definitionMutable && <p className="mw-permission-note">Editing a variable definition or published output is recorded in the audit trail and resets validation for {selectedVersion?.version_label} back to draft.</p>}
+            {variableError && <p role="alert" className="mw-inline-error">{variableError}</p>}
+            <div className="mw-variable-table-wrap"><table className="mw-variable-table"><thead><tr><th>Variable</th><th>Kind / type</th><th>Unit</th><th>Required</th><th>Source</th>{selectedVersion && <th>Actions</th>}</tr></thead><tbody>{variables.map(variable => {
+              const editingVariable = variableDraft?.name === variable.variable_name
+              return <Fragment key={variable.id}>
+                <tr>
+                  <td><b>{variable.display_name ?? variable.variable_name}</b><small>{variable.variable_name} · {variable.description}</small></td>
+                  <td>{variable.kind} / {variable.data_type}</td>
+                  <td>{variable.unit ?? '—'}</td>
+                  <td>{variable.required ? 'Yes' : 'No'}{variable.default_value != null && variable.default_value !== '' ? <small>default {defaultValueToText(variable.default_value)}</small> : null}</td>
+                  <td>{variable.source?.type ?? '—'}{variable.allow_scenario_override ? <small>scenario override allowed</small> : null}</td>
+                  {selectedVersion && <td><div className="flex flex-wrap items-center gap-1">
+                    {definitionMutable ? <>
+                      <button type="button" className="mw-action-button" disabled={Boolean(definitionBusy)} aria-expanded={editingVariable} onClick={() => startVariableEdit(variable)}><Pencil size={14} />{editingVariable ? 'Close' : 'Edit'}</button>
+                      <button type="button" className="mw-action-button mw-action-danger" disabled={Boolean(definitionBusy)} onClick={() => void removeVariable(variable)}><Trash2 size={14} />{definitionBusy === `remove:${variable.variable_name}` ? 'Removing…' : 'Remove'}</button>
+                    </> : <small className="text-[10px] text-[#71809f]">Locked in {statusLabel(selectedVersion.status)}</small>}
+                  </div></td>}
+                </tr>
+                {editingVariable && <tr><td colSpan={6}><DefinitionForm title={`Edit variable ${variable.variable_name} · definition ${variable.version ?? 'v1'}`} fields={variableFormFields} draft={variableDraft} busy={definitionBusy === `variable:${variableDraft.name}`} onChange={patch => setVariableDraft(current => ({ ...current, ...patch }))} onSave={() => void saveVariableEdit()} onCancel={() => { setVariableDraft(null); setVariableError('') }} /></td></tr>}
+              </Fragment>
+            })}</tbody></table></div>
+          </section>
+
+          <section className="mw-card mw-outputs-card">
+            <div className="mw-section-heading"><div><span className="mw-section-eyebrow">RESULT CONTRACT</span><h2>Published outputs</h2><p>Variables this version publishes to results, reports and downstream models.</p></div><span className="mw-count-pill">{outputs.length} {outputs.length === 1 ? 'output' : 'outputs'}</span></div>
+            {outputsQuery.loading && <p role="status">Loading published outputs…</p>}
+            {outputsQuery.error && <p role="alert">Could not load published outputs: {outputsQuery.error.message}</p>}
+            {outputError && <p role="alert" className="mw-inline-error">{outputError}</p>}
+            {!outputsQuery.loading && !outputsQuery.error && !outputs.length && <p className="mw-empty-inline">No published outputs are registered for the selected model version.</p>}
+            {outputs.length > 0 && <div className="mw-variable-table-wrap"><table className="mw-variable-table"><thead><tr><th>Output</th><th>Unit</th><th>Dimension</th><th>Aggregation</th><th>Consumers</th>{selectedVersion && <th>Actions</th>}</tr></thead><tbody>{outputs.map(output => {
+              const editingOutput = outputDraft?.name === output.variable_name
+              return <Fragment key={output.variable_name}>
+                <tr>
+                  <td><b>{output.display_name}</b><small>{output.variable_name}{output.description ? ` · ${output.description}` : ''}</small></td>
+                  <td>{output.unit ?? '—'}</td>
+                  <td>{output.dimension ?? '—'}</td>
+                  <td>{output.aggregation ?? '—'}</td>
+                  <td>{output.consumer_count ?? 0}</td>
+                  {selectedVersion && <td><div className="flex flex-wrap items-center gap-1">
+                    {definitionMutable ? <>
+                      <button type="button" className="mw-action-button" disabled={Boolean(definitionBusy)} aria-expanded={editingOutput} onClick={() => startOutputEdit(output)}><Pencil size={14} />{editingOutput ? 'Close' : 'Edit'}</button>
+                      <button type="button" className="mw-action-button mw-action-danger" disabled={Boolean(definitionBusy)} onClick={() => void removeOutput(output)}><Trash2 size={14} />{definitionBusy === `remove-output:${output.variable_name}` ? 'Removing…' : 'Remove'}</button>
+                    </> : <small className="text-[10px] text-[#71809f]">Locked in {statusLabel(selectedVersion.status)}</small>}
+                  </div></td>}
+                </tr>
+                {editingOutput && <tr><td colSpan={6}><DefinitionForm title={`Edit published output ${output.variable_name}`} fields={outputFormFields} draft={outputDraft} busy={definitionBusy === `output:${outputDraft.name}`} onChange={patch => setOutputDraft(current => ({ ...current, ...patch }))} onSave={() => void saveOutputEdit()} onCancel={() => { setOutputDraft(null); setOutputError('') }} /></td></tr>}
+              </Fragment>
+            })}</tbody></table></div>}
           </section>
         </div>
 
@@ -322,4 +566,24 @@ function ComparisonSection({ title, value }) {
     {!entries.length && <p className="mt-1 text-xs text-[#687789]">No changes.</p>}
     {entries.length > 0 && <ul className="mt-2 space-y-2">{entries.map((entry, index) => <li key={`${entry.kind}-${entry.key}-${index}`} className="rounded-md bg-[#f7f9fa] p-2 text-xs"><b className={entry.kind === 'Removed' ? 'text-[#9a3730]' : entry.kind === 'Added' ? 'text-[#387800]' : 'text-[#345477]'}>{entry.kind}</b><code className="ml-2 font-semibold">{entry.key}</code><pre className="mt-1 overflow-x-auto whitespace-pre-wrap text-[11px] text-[#526174]">{JSON.stringify(entry.detail, null, 2)}</pre></li>)}</ul>}
   </section>
+}
+
+function DefinitionForm({ title, fields, draft, busy, onChange, onSave, onCancel }) {
+  if (!draft) return null
+  return <div className="rounded-lg border border-[#dfe7ea] bg-[#f7f9fa] p-3">
+    <h4 className="text-xs font-bold uppercase tracking-[.08em] text-[#627186]">{title}</h4>
+    <div className="mt-3 grid gap-3 md:grid-cols-2">
+      {fields.map(field => {
+        const value = draft[field.key]
+        if (field.type === 'checkbox') return <label className="flex items-center gap-2 text-[11px] font-semibold text-[#2b3a50]" key={field.key}><input className="h-4 w-4" type="checkbox" checked={Boolean(value)} disabled={busy} onChange={event => onChange({ [field.key]: event.target.checked })} />{field.label}</label>
+        return <label className={`mw-form-field ${field.wide ? 'md:col-span-2' : ''}`} key={field.key}>{field.label} {field.hint && <span>{field.hint}</span>}{field.type === 'textarea'
+          ? <textarea rows={2} value={value} disabled={busy} onChange={event => onChange({ [field.key]: event.target.value })} />
+          : <input type={field.type === 'number' ? 'number' : 'text'} value={value} maxLength={field.maxLength} disabled={busy} onChange={event => onChange({ [field.key]: event.target.value })} />}</label>
+      })}
+    </div>
+    <div className="mt-3 flex flex-wrap justify-end gap-2">
+      <button type="button" className="mw-action-button" disabled={busy} onClick={onCancel}>Cancel</button>
+      <button type="button" className="mw-action-button mw-action-primary" disabled={busy} onClick={onSave}><Save size={15} />{busy ? 'Saving…' : 'Save changes'}</button>
+    </div>
+  </div>
 }

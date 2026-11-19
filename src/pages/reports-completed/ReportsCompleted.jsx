@@ -17,6 +17,7 @@ import './reports-completed.css'
 import { useApi } from '../../api/ApiProvider'
 import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
+import { RollforwardGovernance } from '../governance/RollforwardGovernance'
 
 const runStatusMap = {
   pending: 'Pending',
@@ -37,9 +38,12 @@ const reportTabs = [
   'Completed Reports',
 ]
 
+const sectionTabs = ['Completed reports', 'M5 Governance']
+
 export function ReportsCompleted({ onNotify }) {
   const { projectId } = useWorkspace()
   const { baseUrl, token } = useApi()
+  const [section, setSection] = useState('Completed reports')
   const runsQuery = useApiQuery(projectId ? `/v1/runs?project_id=${encodeURIComponent(projectId)}&limit=100` : null, 5000)
   const reports = (runsQuery.data?.runs ?? []).filter((run) => run.results_available).map((run) => ({
     id: run.id,
@@ -149,6 +153,10 @@ export function ReportsCompleted({ onNotify }) {
   const unavailable = (action) => onNotify(`${action} is not available from the current backend.`)
   return (
     <div className="reports-page flex flex-col gap-3.5">
+      <nav className="gov-top-tabs" aria-label="Reports sections">
+        {sectionTabs.map((tab) => <button className={section === tab ? 'gov-top-tab-active' : ''} key={tab} onClick={() => setSection(tab)}>{tab}</button>)}
+      </nav>
+      {section === 'M5 Governance' ? <RollforwardGovernance /> : (<>
       <section className="report-overview-grid grid grid-cols-[minmax(0,1fr)_283px] gap-3.5 max-[1100px]:grid-cols-1">
         <ReportLifecycle reports={reports} onStatusSelect={setStatusFilter} />
         <RecentExports reports={reports} loading={runsQuery.loading} onSelect={selectReport} onNotify={onNotify} />
@@ -176,6 +184,7 @@ export function ReportsCompleted({ onNotify }) {
         </div>
       </section>
       {selectedReport && <ReportDetails report={selectedReport} summary={selectedSummaryQuery.data} aggregate={selectedAggregateQuery.data} summaryLoading={selectedSummaryQuery.loading} summaryError={selectedSummaryQuery.error} includePartialResults={includePartialResults} onAllowPartial={() => setPartialApprovalRunId(selectedReport.runId)} onClose={() => setSelectedReport(null)} onExport={downloadReport} onNotify={onNotify} />}
+      </>)}
     </div>
   )
 }
