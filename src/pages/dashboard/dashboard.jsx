@@ -16,11 +16,28 @@ import { MetricCard } from '../../components/ui/MetricCard'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import './dashboard.css'
 
+const shortRunLabel = id => `Run ${String(id ?? '').slice(0, 8)}`
+const relativeDate = value => {
+  if (!value) return '—'
+  const timestamp = new Date(value).getTime()
+  if (Number.isNaN(timestamp)) return String(value)
+  const seconds = Math.round((Date.now() - timestamp) / 1000)
+  if (Math.abs(seconds) < 60) return 'just now'
+  const units = [['minute', 60], ['hour', 3600], ['day', 86400], ['week', 604800], ['month', 2592000], ['year', 31536000]]
+  let chosen = units[0]
+  for (const unit of units) if (Math.abs(seconds) >= unit[1]) chosen = unit
+  return new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(-Math.round(seconds / chosen[1]), chosen[0])
+}
+
 export function Dashboard() {
   const { setActiveScreen, openInvestigation } = useApp()
-  const { projectId } = useWorkspace()
+  const { project, projectId } = useWorkspace()
   const dashboardQuery = useApiQuery(projectId ? `/v1/projects/${projectId}/dashboard` : null, 5000)
+  const statsQuery = useApiQuery(projectId ? `/v1/dashboard/stats?project_id=${encodeURIComponent(projectId)}` : null, 5000)
   const dashboard = dashboardQuery.data
+  const stats = statsQuery.data
+  const statsRuns = stats?.recent_runs ?? []
+  const assetTotal = (stats?.currency_totals ?? []).reduce((sum, item) => sum + Number(item.value ?? 0), 0)
   const headline = dashboard?.headline
   const formatMoney = value => value == null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 }).format(value)
   const openTrace = () => {
@@ -41,8 +58,8 @@ export function Dashboard() {
           onClick={() => setActiveScreen('Models')}
           icon={<Box size={22} />}
           label="Active models"
-          value={dashboardQuery.loading ? '…' : dashboard?.models?.total ?? 0}
-          sub={dashboard?.as_of ? `Updated ${new Date(dashboard.as_of).toLocaleDateString()}` : 'Backend dashboard'}
+          value={dashboardQuery.loading ? '…' : dashboard?.models?.total ?? stats?.active_product_count ?? 0}
+          sub={stats ? `${stats.product_count} products · ${stats.active_product_count} active` : dashboard?.as_of ? `Updated ${new Date(dashboard.as_of).toLocaleDateString()}` : 'Backend dashboard'}
         />
         <MetricCard
           className="col-span-2 max-[760px]:col-span-1 max-[760px]:min-h-[150px] max-[420px]:min-h-[138px] max-[420px]:p-3"
@@ -50,7 +67,7 @@ export function Dashboard() {
           icon={<Play size={22} />}
           label="Runs this week"
           value={dashboardQuery.loading ? '…' : dashboard?.runs?.last_7_days ?? 0}
-          sub={`${dashboard?.runs?.total ?? 0} total project runs`}
+          sub={`${stats?.run_count ?? dashboard?.runs?.total ?? 0} total project runs${stats?.runs_by_status?.length ? ` · ${stats.runs_by_status.map(item => `${item.count} ${String(item.name).replaceAll('_', ' ')}`).join(', ')}` : ''}`}
         />
         <MetricCard
           className="col-span-2 max-[760px]:col-span-1 max-[760px]:min-h-[150px] max-[420px]:min-h-[138px] max-[420px]:p-3"
@@ -70,12 +87,12 @@ export function Dashboard() {
           sub={headline?.as_of ? `As of ${headline.as_of}${headline.illustrative ? ' · illustrative' : ''}` : 'No completed run results'}
           secondary={headline?.scenario_name ?? 'No scenario'}
         />
-        <InvestigationHero headline={headline} onResume={openTrace} />
+        <InvestigationHero headline={headline} onResume={openTrace} project={project} stats={stats} assetTotal={assetTotal} formatMoney={formatMoney} />
       </section>
 
       <section className="dashboard-grid grid grid-cols-2 gap-3 mt-0 max-[1160px]:grid-cols-1" aria-label="Investigation and recent runs">
         <InvestigationPanel dashboard={dashboard} onTrace={openTrace} />
-        <RunsPanel runs={dashboard?.recent_runs ?? []} loading={dashboardQuery.loading} onOpen={() => setActiveScreen('Results')} />
+        <RunsPanel runs={dashboard?.recent_runs ?? []} statsRuns={statsRuns} loading={dashboardQuery.loading && statsQuery.loading} onOpen={() => setActiveScreen('Results')} />
       </section>
 
       <section className="dashboard-grid bottom-grid grid grid-cols-2 gap-3 mt-0 max-[1160px]:grid-cols-1" aria-label="Recent work and quick actions">
@@ -89,7 +106,7 @@ export function Dashboard() {
   )
 }
 
-function InvestigationHero({ headline, onResume }) {
+function InvestigationHero({ headline, onResume, project, stats, assetTotal, formatMoney }) {
   return (
     <article className="investigation-hero col-span-4 max-[1160px]:col-span-6 max-[760px]:col-span-2 min-h-[177px] max-[1160px]:min-h-[164px] max-[760px]:min-h-[150px]">
       <div className="hero-head">
@@ -97,8 +114,11 @@ function InvestigationHero({ headline, onResume }) {
           <Flag size={20} fill="white" />
         </IconBubble>
         <div>
-          <span>{headline ? 'Latest backend result' : 'Investigation workspace'}</span>
+          <span>{[project?.name, headline ? 'Latest backend result' : 'Investigation workspace'].filter(Boolean).join(' · ')}</span>
           <h2>{headline ? headline.label : 'No completed runs yet'}</h2>
+          {stats && <p className="mt-2 text-[10px] font-semibold leading-relaxed text-[#3c5c08]">
+            {stats.product_count} products · {stats.active_product_count} active · {stats.run_count} runs · {stats.inforce_file_count} inforce files · {stats.policy_record_count} policies{assetTotal > 0 ? ` · ${formatMoney(assetTotal)} assets` : ''}{stats.asset_as_of_date ? ` · assets as of ${stats.asset_as_of_date}` : ''}
+          </p>}
         </div>
       </div>
       <div className="hero-foot">
@@ -186,7 +206,17 @@ function InvestigationPanel({ dashboard, onTrace }) {
   )
 }
 
-function RunsPanel({ runs, loading, onOpen }) {
+function RunsPanel({ runs, statsRuns = [], loading, onOpen }) {
+  const rows = runs.length
+    ? runs.map(run => ({ ...run, modified: run.completed_at ?? run.created_at }))
+    : statsRuns.map(run => ({
+        id: run.id,
+        name: shortRunLabel(run.id),
+        scenario_name: 'Backend run',
+        valuation_date: run.created_at ? new Date(run.created_at).toLocaleDateString() : '—',
+        status: run.status,
+        modified: run.completed_at ?? run.created_at,
+      }))
   return (
     <article className="panel runs-panel">
       <div className="panel-title-row">
@@ -202,7 +232,8 @@ function RunsPanel({ runs, loading, onOpen }) {
           <span>Modified</span>
         </div>
         {loading && <p>Loading project runs…</p>}
-        {runs.map((run) => (
+        {!loading && rows.length === 0 && <p>No project runs have been reported by the backend yet.</p>}
+        {rows.map((run) => (
           <button
             className="dashboard-run-row max-[760px]:grid-cols-[minmax(0,1fr)_auto] max-[760px]:gap-x-2.5 max-[760px]:gap-y-1 max-[760px]:py-2"
             key={run.id}
@@ -217,7 +248,7 @@ function RunsPanel({ runs, loading, onOpen }) {
             <span className="dashboard-run-status max-[760px]:col-start-2 max-[760px]:row-span-2">
               <StatusBadge status={run.status === 'success' ? 'Completed' : run.status} />
             </span>
-            <span className="dashboard-run-modified max-[760px]:hidden">{run.completed_at ? new Date(run.completed_at).toLocaleString() : '—'}</span>
+            <span className="dashboard-run-modified max-[760px]:hidden" title={run.modified ? new Date(run.modified).toLocaleString() : undefined}>{relativeDate(run.modified)}</span>
           </button>
         ))}
       </div>

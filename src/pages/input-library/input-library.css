@@ -625,6 +625,12 @@
 .input-record-pagination { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #71809f; font-size: 9px; }
 .input-record-pagination button { min-height: 28px; border: 1px solid #d9e1e7; border-radius: 5px; padding: 0 8px; background: white; color: #344361; font-size: 9px; }
 .input-record-pagination button:disabled { cursor: not-allowed; opacity: .5; }
+.input-mapping-table-scroll { max-height: 560px; overflow: auto; }
+.input-mapping-table-scroll table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.input-mapping-table-scroll th,.input-mapping-table-scroll td { border-bottom: 1px solid #edf0f2; padding: 10px 12px; text-align: left; vertical-align: top; }
+.input-mapping-table-scroll th { position: sticky; top: 0; background: #f6f8f9; color: #71809f; font-size: 9px; text-transform: uppercase; }
+.input-mapping-table-scroll td { color: #52627a; overflow-wrap: anywhere; }
+.input-mapping-table-scroll td:first-child,.input-mapping-table-scroll td:nth-child(2) { color: #122142; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .input-detail-validation { border-top: 1px solid #e4e9ed; padding-top: 7px; color: #637187; font-size: 9px; }
 .input-detail-validation summary { cursor: pointer; font-weight: 700; }
 .input-detail-validation p { margin-top: 5px; }

@@ -44,7 +44,7 @@ function AuthPanel({ unavailable, error }: { unavailable: boolean; error: string
       <span className="auth-kicker">SECURE ACTUARIAL WORKSPACE</span>
       <h1>{mode === 'bootstrap' ? 'Set up the first administrator' : 'Sign in to MentorAMP'}</h1>
       <p>{mode === 'bootstrap' ? 'Create the initial administrator for this new database. This is available only until the first user is created.' : 'Use your backend account to access live models, inputs, projection runs, and reports.'}</p>
-      {(unavailable || message) && <div className="auth-alert"><AlertCircle size={17} /><span>{message || error || `Could not reach the backend at ${baseUrl}.`}</span></div>}
+      {(unavailable || error || message) && <div className="auth-alert"><AlertCircle size={17} /><span>{message || error || `Could not reach the backend at ${baseUrl}.`}</span></div>}
       <form onSubmit={submit}>
         {mode === 'bootstrap' && <label>Full name<input autoComplete="name" required value={fullName} onChange={event => setFullName(event.target.value)} /></label>}
         <label>Email<input autoComplete="username" type="email" required value={email} onChange={event => setEmail(event.target.value)} /></label>

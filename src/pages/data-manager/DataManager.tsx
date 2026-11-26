@@ -1,60 +1,34 @@
 import { useMemo, useState } from 'react'
 import {
   AlertCircle, ArrowRight, Check, CheckCircle2, ClipboardCheck, CloudUpload,
-  Database, FileCheck2, FileSpreadsheet, History, Info, LockKeyhole, RefreshCw,
+  ChevronDown, ChevronUp, Database, Download, FileCheck2, FileSpreadsheet, History, Info,
+  LockKeyhole, RefreshCw, ScrollText,
   ShieldCheck, Sparkles, Upload, XCircle,
 } from 'lucide-react'
 import { ApiError, useApi } from '../../api/ApiProvider'
 import { canImportData, canReviewData } from '../../api/permissions'
 import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
+import { factorTableSchemas, inforceSchemas, type ProductCode } from '../../data/productSchemas'
+import type {
+  ApiDataset as Dataset,
+  ApiImportSession as ImportSession,
+  ApiMappingField as MappingField,
+  ApiMappingProfile as MappingProfile,
+  DatasetReviewRequest,
+  ImportCategory,
+  ImportMappingRequest,
+  ImportSessionActionResponse,
+  ImportSessionCreateRequest,
+  ImportSessionLogResponse,
+  ImportValidationResponse,
+  MappingProfileCreateRequest,
+} from '../../types/mentoramp-api'
 import './data-manager.css'
 
-type ImportKind = 'liability_inforce' | 'assumption_table' | 'factor_table' | 'scenario'
-type DatasetKind = 'inforce' | 'assumption' | 'factor' | 'scenario'
-type MappingField = { source_column: string; target_field: string }
-type MappingProfile = { id: string; name: string; category: ImportKind; fields: MappingField[] }
-type DatasetRef = { id: string; kind: DatasetKind }
-type Dataset = {
-  id: string
-  kind: DatasetKind
-  status: string
-  name: string
-  version_label?: string | null
-  version_number?: number
-  committed_by?: string | null
-  approved_by?: string | null
-  rejected_by?: string | null
-  review_reason?: string | null
-  row_count?: number
-  committed_at?: string | null
-}
+type ImportKind = ImportCategory
+type DatasetKind = Dataset['kind']
 type VersionResponse = Dataset[] | { versions?: Dataset[]; datasets?: Dataset[]; items?: Dataset[] }
-
-type ImportSession = {
-  id: string
-  project_id?: string
-  kind?: ImportKind
-  category?: ImportKind
-  name?: string
-  version_label?: string | null
-  options?: Record<string, unknown>
-  status?: string
-  file_name?: string
-  original_filename?: string | null
-  dataset_id?: string | null
-  dataset_kind?: DatasetKind | null
-  datasets?: DatasetRef[]
-  dataset_ids?: string[]
-  mapping_fields?: MappingField[]
-  mapping_profile_id?: string | null
-  validation_run_id?: string | null
-  created_at?: string
-  updated_at?: string
-  record_count?: number
-  error_count?: number
-  warning_count?: number
-}
 
 type PreviewColumn = {
   name: string
@@ -109,20 +83,16 @@ type HistoryResponse = {
   total?: number
 }
 
+type ImportLogEvent = ImportSessionLogResponse['events'][number] & {
+  actor_user_id?: string | null
+  details?: Record<string, unknown> | null
+}
+
+type ImportSessionLogPayload = Omit<ImportSessionLogResponse, 'events'> & { events?: ImportLogEvent[] }
+
 type MappingProfilesResponse = MappingProfile[] | { mapping_profiles?: MappingProfile[]; profiles?: MappingProfile[]; items?: MappingProfile[] }
 
-type ActionResponse = ImportSession & {
-  dataset?: Dataset
-  kind?: DatasetKind
-  name?: string
-  version_label?: string | null
-  version_number?: number
-  validation_run_id?: string
-  dataset_ids?: string[]
-  datasets?: DatasetRef[]
-  dataset_id?: string
-  status?: string
-}
+type IndexedPreviewFinding = { row: number | null; field: string; message: string }
 
 const categoryOptions: { value: ImportKind; label: string; detail: string; icon: typeof Database }[] = [
   { value: 'liability_inforce', label: 'Inforce', detail: 'Policy or account-level records', icon: Database },
@@ -154,12 +124,229 @@ function asPreviewRows(preview: PreviewResponse | null, columns: PreviewColumn[]
   return rows.slice(0, 5).map(row => columns.map(column => String(row[column.source ?? column.name] ?? '—')))
 }
 
+function productPreviewFindings(
+  product: ProductCode,
+  preview: PreviewResponse | null,
+  columns: PreviewColumn[],
+  resolveTarget: (source: string) => string,
+): IndexedPreviewFinding[] {
+  const schema = inforceSchemas[product]
+  const sourceForTarget = new Map<string, string>()
+  const validationAliases: Record<string, string> = product === 'MYGA'
+    ? { declared_rate: 'credited_rate', av: 'account_value', guarantee_term_years: 'guarantee_period_years' }
+    : {}
+  for (const column of columns) {
+    const source = column.source ?? column.name
+    const target = resolveTarget(source).trim()
+    if (target) {
+      sourceForTarget.set(target, source)
+      const canonicalTarget = validationAliases[target]
+      if (canonicalTarget && !sourceForTarget.has(canonicalTarget)) sourceForTarget.set(canonicalTarget, source)
+    }
+  }
+  const findings: IndexedPreviewFinding[] = []
+  const missingRequired = schema.requiredColumns.filter(target => !sourceForTarget.has(target))
+  if (missingRequired.length) {
+    findings.push({
+      row: null,
+      field: 'Column mapping',
+      message: `Required destination columns are not mapped: ${missingRequired.join(', ')}.`,
+    })
+  }
+
+  const rows = preview?.rows ?? preview?.sample_rows ?? []
+  const numberValue = (value: unknown) => {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null
+    if (typeof value !== 'string') return null
+    const text = value.trim()
+    if (!/^-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(text)) return null
+    const parsed = Number(text.replaceAll(',', ''))
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  const valueFor = (row: Record<string, unknown>, target: string) => {
+    const source = sourceForTarget.get(target)
+    return source ? row[source] : undefined
+  }
+  const strategyValues = schema.allowedStrategies ?? []
+  const indexCodes = schema.indexCodes ?? []
+
+  rows.forEach((row, index) => {
+    const rowNumber = index + 1
+    for (const target of schema.requiredColumns) {
+      const value = valueFor(row, target)
+      if (sourceForTarget.has(target) && (value == null || (typeof value === 'string' && !value.trim()))) {
+        findings.push({ row: rowNumber, field: target, message: 'Required value is missing.' })
+      }
+    }
+
+    const productType = valueFor(row, 'product_type')
+    if (productType != null && String(productType).trim().toUpperCase() !== product) {
+      findings.push({ row: rowNumber, field: 'product_type', message: `Product type must be ${product}.` })
+    }
+    const issueDate = valueFor(row, 'issue_date')
+    if (issueDate != null) {
+      const dateText = typeof issueDate === 'string' ? issueDate.trim() : ''
+      const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(dateText) ? new Date(`${dateText}T00:00:00Z`) : null
+      if (!parsedDate || Number.isNaN(parsedDate.valueOf()) || parsedDate.toISOString().slice(0, 10) !== dateText) {
+        findings.push({ row: rowNumber, field: 'issue_date', message: 'Issue date must be a valid date in YYYY-MM-DD format.' })
+      }
+    }
+    const issueAge = valueFor(row, 'issue_age')
+    if (issueAge != null) {
+      const parsedAge = numberValue(issueAge)
+      if (parsedAge === null || !Number.isInteger(parsedAge) || parsedAge < 0 || parsedAge > 120) {
+        findings.push({ row: rowNumber, field: 'issue_age', message: 'Issue age must be a whole number from 0 to 120.' })
+      }
+    }
+    const gender = valueFor(row, 'gender')
+    if (gender != null && !['M', 'F'].includes(String(gender).trim().toUpperCase())) {
+      findings.push({ row: rowNumber, field: 'gender', message: 'Gender must be M or F.' })
+    }
+    const premiumValue = valueFor(row, 'premium')
+    const premium = numberValue(premiumValue)
+    if (premiumValue != null && premium === null) {
+      findings.push({ row: rowNumber, field: 'premium', message: 'Premium must be a number.' })
+    } else if (premium !== null && premium < 0) {
+      findings.push({ row: rowNumber, field: 'premium', message: 'Premium must be non-negative.' })
+    }
+
+    if (product === 'SPIA') {
+      const payoutValue = valueFor(row, 'annual_payout')
+      const payout = numberValue(payoutValue)
+      if (payoutValue != null && payout === null) {
+        findings.push({ row: rowNumber, field: 'annual_payout', message: 'Annual payout must be a number.' })
+      } else if (payout !== null && payout <= 0) {
+        findings.push({ row: rowNumber, field: 'annual_payout', message: 'Annual payout must be positive.' })
+      }
+      const payoutFrequency = valueFor(row, 'payout_freq')
+      if (payoutFrequency != null) {
+        const frequency = numberValue(payoutFrequency)
+        if (frequency === null || !Number.isInteger(frequency) || frequency <= 0) {
+          findings.push({ row: rowNumber, field: 'payout_freq', message: 'Payout frequency must be a positive whole number.' })
+        }
+      }
+    }
+
+    if (product === 'MYGA') {
+      const accountValueRaw = valueFor(row, 'account_value')
+      const accountValue = numberValue(accountValueRaw)
+      if (accountValueRaw != null && (accountValue === null || accountValue <= 0)) {
+        findings.push({ row: rowNumber, field: 'account_value', message: 'Account value must be a number greater than zero.' })
+      }
+      const creditedRateRaw = valueFor(row, 'credited_rate')
+      if (creditedRateRaw != null && numberValue(creditedRateRaw) === null) {
+        findings.push({ row: rowNumber, field: 'credited_rate', message: 'Credited rate must be a number.' })
+      }
+      const guaranteePeriodRaw = valueFor(row, 'guarantee_period_years')
+      if (guaranteePeriodRaw != null) {
+        const guaranteePeriod = numberValue(guaranteePeriodRaw)
+        if (guaranteePeriod === null || !Number.isInteger(guaranteePeriod) || guaranteePeriod <= 0) {
+          findings.push({ row: rowNumber, field: 'guarantee_period_years', message: 'Guarantee period must be a positive whole number of years.' })
+        }
+      }
+      for (const field of ['mva_factor', 'minimum_guaranteed_surrender_value']) {
+        const value = valueFor(row, field)
+        if (value != null && numberValue(value) === null) {
+          findings.push({ row: rowNumber, field, message: 'Value must be a number.' })
+        }
+      }
+    }
+
+    if (product !== 'FIA' && product !== 'RILA') return
+
+    const accountValue = numberValue(valueFor(row, 'account_value'))
+    const fixedValue = numberValue(valueFor(row, 'fixed_av'))
+    const segment1Value = numberValue(valueFor(row, 'segment_1_initial_value'))
+    const segment2Value = numberValue(valueFor(row, 'segment_2_initial_value'))
+    if (accountValue !== null && fixedValue !== null && segment1Value !== null && segment2Value !== null) {
+      const allocated = fixedValue + segment1Value + segment2Value
+      if (Math.abs(allocated - accountValue) > 1e-6) {
+        findings.push({
+          row: rowNumber,
+          field: 'account_value',
+          message: `Allocation does not conserve: fixed_av + segment values is ${allocated}, but account_value is ${accountValue}.`,
+        })
+      }
+    }
+
+    for (const segment of [1, 2]) {
+      const strategy = valueFor(row, `segment_${segment}_strategy`)
+      if (strategy != null && !strategyValues.includes(String(strategy).trim().toLowerCase())) {
+        findings.push({
+          row: rowNumber,
+          field: `segment_${segment}_strategy`,
+          message: `Allowed ${product} strategies: ${strategyValues.join(', ')}.`,
+        })
+      }
+      const indexCode = valueFor(row, `segment_${segment}_index_code`)
+      if (indexCode != null && !indexCodes.includes(String(indexCode).trim().toUpperCase())) {
+        findings.push({
+          row: rowNumber,
+          field: `segment_${segment}_index_code`,
+          message: `Allowed index codes: ${indexCodes.join(', ')}.`,
+        })
+      }
+      for (const [field, requirement] of [
+        [`segment_${segment}_term_months`, 'positive'],
+        [`segment_${segment}_start_index`, 'greater than zero'],
+      ] as const) {
+        const value = valueFor(row, field)
+        const parsed = numberValue(value)
+        if (value != null && (parsed === null || parsed <= 0)) {
+          findings.push({
+            row: rowNumber,
+            field,
+            message: `Value must be ${requirement}.`,
+          })
+        }
+      }
+    }
+  })
+
+  return findings
+}
+
+const logActionOf = (event: ImportLogEvent) => (event.action ?? event.event ?? 'event').replaceAll('_', ' ')
+const logActorOf = (event: ImportLogEvent) => event.actor ?? event.actor_user_id ?? 'System'
+const logTimeOf = (event: ImportLogEvent) => event.timestamp ?? event.created_at ?? null
+const logLevelOf = (event: ImportLogEvent) => {
+  const explicit = (event.level ?? '').toLowerCase()
+  if (explicit) return explicit
+  const source = event.details ?? event.detail ?? {}
+  if (Number(source.error_count ?? source.errors ?? 0) > 0) return 'error'
+  if (Number(source.warning_count ?? source.warnings ?? 0) > 0) return 'warning'
+  return 'info'
+}
+const logSummaryOf = (event: ImportLogEvent) => {
+  if (event.message?.trim()) return event.message.trim()
+  const parts = Object.entries(event.details ?? event.detail ?? {}).flatMap(([key, value]) => {
+    if (value == null) return []
+    const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
+    return [`${key}: ${text.length > 48 ? `${text.slice(0, 48)}…` : text}`]
+  })
+  return parts.length ? parts.slice(0, 4).join(' · ') : 'No additional details were recorded for this event.'
+}
+
 function historyItems(history: HistoryResponse | null) {
   return history?.import_sessions ?? history?.sessions ?? history?.items ?? []
 }
 
+function downloadCsvTemplate(filename: string, columns: readonly string[]) {
+  const blob = new Blob([`${columns.join(',')}\r\n`], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+function isProductCode(value: unknown): value is ProductCode {
+  return value === 'SPIA' || value === 'MYGA' || value === 'FIA' || value === 'RILA'
+}
+
 export function DataManager({ initialCategory = 'liability_inforce' }: { initialCategory?: ImportKind }) {
-  const { projectId, project } = useWorkspace()
+  const { projectId, project, products } = useWorkspace()
   const { request, user } = useApi()
   const [kind, setKind] = useState<ImportKind>(initialCategory)
   const [datasetName, setDatasetName] = useState('')
@@ -167,10 +354,10 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
   const [valuationDate, setValuationDate] = useState('')
   const [expectedRecordCount, setExpectedRecordCount] = useState('')
   const [schemaVersion, setSchemaVersion] = useState('v1')
-  const [productContext, setProductContext] = useState<'MYGA' | 'SPIA'>('MYGA')
+  const [productContext, setProductContext] = useState<ProductCode>('MYGA')
   const [lookupKeys, setLookupKeys] = useState('')
   const [valueColumn, setValueColumn] = useState('')
-  const [tableType, setTableType] = useState('generic')
+  const [tableType, setTableType] = useState('MYGA_SURRENDER')
   const [scenarioModelVersionId, setScenarioModelVersionId] = useState('')
   const [scenarioStructuralOnly, setScenarioStructuralOnly] = useState(false)
   const [file, setFile] = useState<File | null>(null)
@@ -185,17 +372,24 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
   const [datasetRecord, setDatasetRecord] = useState<Dataset | null>(null)
   const [recordOffset, setRecordOffset] = useState(0)
   const [recordsOpen, setRecordsOpen] = useState(false)
+  const [logOpen, setLogOpen] = useState(false)
   const [rejectReason, setRejectReason] = useState('')
   const [busyAction, setBusyAction] = useState('')
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
   const roles = user?.roles ?? []
+  const supportedProducts = products.filter(isProductCode)
+  const productInforceSchema = inforceSchemas[productContext]
+  const productFactorTables = factorTableSchemas[productContext]
+  const selectedFactorSchema = productFactorTables.find(table => table.tableType === tableType) ?? productFactorTables[0]
   const uploadAllowed = canImportData(roles)
   const reviewAllowed = canReviewData(roles)
   const sessionId = session?.id ?? null
   const category = session?.category ?? kind
   const previewQuery = useApiQuery<PreviewResponse>(sessionId ? `/v1/import-sessions/${sessionId}/preview` : null)
+  const sessionLogQuery = useApiQuery<ImportSessionLogPayload>(logOpen && sessionId ? `/v1/import-sessions/${sessionId}/log` : null)
+  const logEvents = sessionLogQuery.data?.events ?? []
   const issuesQuery = useApiQuery<IssuesResponse>(validationRunId ? `/v1/validation-runs/${validationRunId}/issues` : null)
   const rejectedQuery = useApiQuery<IssuesResponse>(validationRunId ? `/v1/validation-runs/${validationRunId}/rejected-records?limit=50&offset=0` : null)
   const mappingProfilesQuery = useApiQuery<MappingProfilesResponse>(
@@ -222,6 +416,12 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
   )
   const columns = useMemo(() => asPreviewColumns(previewQuery.data), [previewQuery.data])
   const rows = useMemo(() => asPreviewRows(previewQuery.data, columns), [previewQuery.data, columns])
+  const productPreviewErrors = useMemo(
+    () => kind === 'liability_inforce'
+      ? productPreviewFindings(productContext, previewQuery.data ?? null, columns, source => mapping[source] ?? previewQuery.data?.mapping?.[source] ?? source)
+      : [],
+    [kind, productContext, previewQuery.data, columns, mapping],
+  )
   const mappingProfiles = Array.isArray(mappingProfilesQuery.data)
     ? mappingProfilesQuery.data
     : mappingProfilesQuery.data?.mapping_profiles ?? mappingProfilesQuery.data?.profiles ?? mappingProfilesQuery.data?.items ?? []
@@ -277,20 +477,22 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
       if (lookupKeys.trim()) options.lookup_keys = lookupKeys.split(',').map(value => value.trim()).filter(Boolean)
       if (valueColumn.trim()) options.value_column = valueColumn.trim()
       if (tableType.trim()) options.table_type = tableType.trim()
+      if (category === 'factor_table') options.product_context = productContext
     } else if (category === 'scenario') {
       if (scenarioModelVersionId.trim()) options.model_version_id = scenarioModelVersionId.trim()
       if (scenarioStructuralOnly) options.structural_only = true
       if (!scenarioModelVersionId.trim() && !scenarioStructuralOnly) throw new Error('Choose a model version for scenario validation or enable structural-only validation.')
     }
+    const body: ImportSessionCreateRequest = {
+      project_id: projectId,
+      category,
+      name: datasetName.trim(),
+      version_label: versionLabel.trim() || null,
+      options,
+    }
     const created = await request<ImportSession>('/v1/import-sessions', {
       method: 'POST',
-      body: JSON.stringify({
-        project_id: projectId,
-        category,
-        name: datasetName.trim(),
-        version_label: versionLabel.trim() || null,
-        options,
-      }),
+      body: JSON.stringify(body),
     })
     setSession(created)
     setFile(null)
@@ -308,7 +510,7 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
     if (!sessionId || !file) throw new Error('Choose a file before uploading.')
     const body = new FormData()
     body.append('file', file)
-    const uploaded = await request<ActionResponse>(`/v1/import-sessions/${sessionId}/files`, { method: 'POST', body })
+    const uploaded = await request<ImportSessionActionResponse>(`/v1/import-sessions/${sessionId}/files`, { method: 'POST', body })
     setSession(current => ({ ...(current ?? { id: sessionId }), ...uploaded, file_name: uploaded.file_name ?? file.name, original_filename: uploaded.original_filename ?? file.name }))
     setValidationRunId('')
     setMapping({})
@@ -327,7 +529,7 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
       if (value) next.push({ source_column: source, target_field: value })
       return next
     }, [])
-    const body = mappingProfileId ? { profile_id: mappingProfileId } : { fields }
+    const body: ImportMappingRequest = mappingProfileId ? { profile_id: mappingProfileId } : { fields }
     const updated = await request<ImportSession>(`/v1/import-sessions/${sessionId}/mapping`, {
       method: 'PUT',
       body: JSON.stringify(body),
@@ -346,9 +548,15 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
       return target ? [{ source_column: source, target_field: target }] : []
     })
     if (!fields.length) throw new Error('Map at least one source column before saving a profile.')
+    const profileBody: MappingProfileCreateRequest = {
+      project_id: projectId,
+      category,
+      name: mappingProfileName.trim(),
+      fields,
+    }
     const profile = await request<MappingProfile>('/v1/mapping-profiles', {
       method: 'POST',
-      body: JSON.stringify({ project_id: projectId, category, name: mappingProfileName.trim(), fields }),
+      body: JSON.stringify(profileBody),
     })
     setMappingProfileId(profile.id)
     setSuccess(`Mapping profile “${profile.name}” saved.`)
@@ -358,7 +566,7 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
   const validate = () => runAction('Validating import', async () => {
     if (!uploadAllowed) throw new Error('Your role cannot validate imports.')
     if (!sessionId) throw new Error('Start an import session first.')
-    const result = await request<{ id: string; status: 'passed' | 'invalid'; error_count: number; warning_count: number; accepted_count: number; rejected_count: number }>(`/v1/import-sessions/${sessionId}/validate`, { method: 'POST' })
+    const result = await request<ImportValidationResponse>(`/v1/import-sessions/${sessionId}/validate`, { method: 'POST' })
     setValidationRunId(result.id)
     const status = result.status === 'invalid' ? 'invalid' : result.warning_count > 0 ? 'needs_review' : 'validated'
     setSession(current => current ? { ...current, status } : current)
@@ -401,7 +609,7 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
         method: 'POST',
         body: JSON.stringify({
           reason: decision === 'reject' ? rejectReason.trim() : 'Independent reviewer approval.',
-        }),
+        } satisfies DatasetReviewRequest),
       })
     } catch (caught) {
       if (caught instanceof ApiError && (caught.code === 'SELF_APPROVAL_FORBIDDEN' || caught.message.includes('SELF_APPROVAL_FORBIDDEN'))) {
@@ -424,6 +632,7 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
 
   const resetSession = () => {
     setSession(null)
+    setLogOpen(false)
     setFile(null)
     setMapping({})
     setValidationRunId('')
@@ -443,7 +652,7 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
     setVersionLabel(item.version_label ?? '')
     setValuationDate(String(item.options?.valuation_date ?? ''))
     setSchemaVersion(String(item.options?.schema_version ?? item.options?.input_schema_version ?? 'v1'))
-    setProductContext(item.options?.product_context === 'SPIA' ? 'SPIA' : 'MYGA')
+    setProductContext(isProductCode(item.options?.product_context) ? item.options.product_context : 'MYGA')
     setExpectedRecordCount(item.options?.expected_record_count === undefined ? '' : String(item.options.expected_record_count))
     setLookupKeys(Array.isArray(item.options?.lookup_keys) ? item.options.lookup_keys.join(', ') : '')
     setValueColumn(String(item.options?.value_column ?? ''))
@@ -465,7 +674,7 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
       setVersionLabel(result.version_label ?? '')
       setValuationDate(String(result.options?.valuation_date ?? ''))
       setSchemaVersion(String(result.options?.schema_version ?? result.options?.input_schema_version ?? 'v1'))
-      setProductContext(result.options?.product_context === 'SPIA' ? 'SPIA' : 'MYGA')
+      setProductContext(isProductCode(result.options?.product_context) ? result.options.product_context : 'MYGA')
       setExpectedRecordCount(result.options?.expected_record_count === undefined ? '' : String(result.options.expected_record_count))
       setLookupKeys(Array.isArray(result.options?.lookup_keys) ? result.options.lookup_keys.join(', ') : '')
       setValueColumn(String(result.options?.value_column ?? ''))
@@ -516,33 +725,48 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
         <section className="data-manager-card data-manager-category-card">
           <div className="data-manager-card-heading"><div><span className="data-manager-step-label">STEP 01</span><h2>Choose the data contract</h2><p>Start with the governed dataset category. This controls validation rules and approval routing.</p></div><span className="data-manager-step-badge">{step}/5</span></div>
           <div className="data-manager-category-grid" role="listbox" aria-label="Import category">
-            {categoryOptions.map(option => { const Icon = option.icon; return <button key={option.value} className={`data-manager-category ${kind === option.value ? 'is-selected' : ''}`} onClick={() => { setKind(option.value); if (!session) setMapping({}) }} role="option" aria-selected={kind === option.value} disabled={Boolean(session)}><span className="data-manager-category-icon"><Icon size={18} /></span><span><b>{option.label}</b><small>{option.detail}</small></span>{kind === option.value && <Check size={16} />}</button> })}
+            {categoryOptions.map(option => { const Icon = option.icon; return <button key={option.value} className={`data-manager-category ${kind === option.value ? 'is-selected' : ''}`} onClick={() => { setKind(option.value); if (!session) { setMapping({}); if (option.value === 'factor_table') { const firstTable = factorTableSchemas[productContext][0]; if (firstTable) { setTableType(firstTable.tableType); setLookupKeys(firstTable.keyColumns.join(', ')); setValueColumn(firstTable.valueColumn) } } } }} role="option" aria-selected={kind === option.value} disabled={Boolean(session)}><span className="data-manager-category-icon"><Icon size={18} /></span><span><b>{option.label}</b><small>{option.detail}</small></span>{kind === option.value && <Check size={16} />}</button> })}
           </div>
           {!session && <div className="data-manager-session-fields">
             <label>Dataset name<input value={datasetName} onChange={event => setDatasetName(event.target.value)} placeholder="Name this dataset" maxLength={255} /></label>
             <label>Version label<input value={versionLabel} onChange={event => setVersionLabel(event.target.value)} placeholder="Optional version label" maxLength={30} /></label>
             {kind === 'liability_inforce' && <>
-              <label>Product context<select value={productContext} onChange={event => setProductContext(event.target.value as 'MYGA' | 'SPIA')}><option value="MYGA">MYGA</option><option value="SPIA">SPIA</option></select></label>
+              <label>Product context<select value={productContext} onChange={event => setProductContext(event.target.value as ProductCode)}>{supportedProducts.map(product => <option key={product} value={product}>{product}</option>)}</select></label>
               <label>In-force schema version<select value={schemaVersion} onChange={event => setSchemaVersion(event.target.value)}><option value="v1">v1</option></select></label>
               <label>Valuation date<input type="date" value={valuationDate} onChange={event => setValuationDate(event.target.value)} /></label>
               <label>Expected record count<input type="number" min="0" step="1" value={expectedRecordCount} onChange={event => setExpectedRecordCount(event.target.value)} placeholder="Optional" /></label>
-              <p className="data-manager-permission-note">Product context is stored with the session; backend validation still uses each row’s mapped <code>product_type</code> and selected schema version. The default schema is v1; unsupported versions return INFORCE_SCHEMA_VERSION_NOT_SUPPORTED. Ensure your source includes product_type. MYGA projections also require approved mortality, surrender-charge and surrender-charge age-cap factor tables, plus an economic scenario.</p>
+              <div className="data-manager-permission-note data-manager-schema-note"><b>{productContext} inforce schema</b><p>{productInforceSchema.guidance}</p><p>Required columns:</p><span className="data-manager-schema-columns">{productInforceSchema.requiredColumns.map(column => <code key={column}>{column}</code>)}</span><button className="data-manager-secondary-button" onClick={() => downloadCsvTemplate(`${productContext.toLowerCase()}-inforce-template.csv`, productInforceSchema.columns)}><Download size={15} />Download {productContext} CSV template</button><small>Product context is stored with the session. Validation is performed by the backend against the mapped row product_type and selected schema version. For FIA/RILA, fixed_av + both segment initial values must equal account_value.</small></div>
             </>}
             {(kind === 'assumption_table' || kind === 'factor_table') && <>
+              {kind === 'factor_table' && <label>Product context<select value={productContext} onChange={event => { const next = event.target.value as ProductCode; setProductContext(next); const firstTable = factorTableSchemas[next][0]; if (firstTable) { setTableType(firstTable.tableType); setLookupKeys(firstTable.keyColumns.join(', ')); setValueColumn(firstTable.valueColumn) } }}>{supportedProducts.map(product => <option key={product} value={product}>{product}</option>)}</select></label>}
               <label>Lookup keys<input value={lookupKeys} onChange={event => setLookupKeys(event.target.value)} placeholder="Comma-separated, e.g. age, gender" /></label>
               <label>Value column<input value={valueColumn} onChange={event => setValueColumn(event.target.value)} placeholder="Optional; defaults to last column" /></label>
-              <label>Table type<input value={tableType} onChange={event => setTableType(event.target.value)} placeholder="generic" /></label>
+              {kind === 'factor_table' && productFactorTables.length > 0
+                ? <label>Table type<select value={selectedFactorSchema?.tableType ?? ''} onChange={event => { const selected = productFactorTables.find(table => table.tableType === event.target.value); setTableType(event.target.value); if (selected) { setLookupKeys(selected.keyColumns.join(', ')); setValueColumn(selected.valueColumn) } }}>{productFactorTables.map(table => <option key={table.tableType} value={table.tableType}>{table.tableType}</option>)}</select></label>
+                : <label>Table type<input value={tableType} onChange={event => setTableType(event.target.value)} placeholder="generic" /></label>}
+              {kind === 'factor_table' && selectedFactorSchema && <div className="data-manager-permission-note data-manager-schema-note"><b>{selectedFactorSchema.tableType} columns</b><p>Keys: <span className="data-manager-schema-columns">{selectedFactorSchema.keyColumns.map(column => <code key={column}>{column}</code>)}</span> → value: <code>{selectedFactorSchema.valueColumn}</code></p><button className="data-manager-secondary-button" onClick={() => downloadCsvTemplate(`${selectedFactorSchema.tableType.toLowerCase()}-template.csv`, [...selectedFactorSchema.keyColumns, selectedFactorSchema.valueColumn])}><Download size={15} />Download factor CSV template</button></div>}
             </>}
             {kind === 'scenario' && <>
               <label>Model version ID<input value={scenarioModelVersionId} onChange={event => setScenarioModelVersionId(event.target.value)} placeholder="Required unless structural-only" /></label>
               <label className="data-manager-checkbox"><input type="checkbox" checked={scenarioStructuralOnly} onChange={event => setScenarioStructuralOnly(event.target.checked)} />Structural-only validation</label>
             </>}
           </div>}
-          {session ? <div className="data-manager-session-strip"><div><span className="data-manager-session-id">ACTIVE SESSION</span><b>{session.id}</b></div><span className={`data-manager-status status-${sessionStatus || 'draft'}`}>{displayStatus(session.status)}</span>{uploadAllowed && <button className="data-manager-link-button" onClick={resetSession}>Start another <ArrowRight size={14} /></button>}</div> : <div className="data-manager-start-row"><span><Info size={15} />Create a session to reserve an auditable import workspace.</span>{uploadAllowed && <button className="data-manager-primary-button" disabled={!canStartSession || Boolean(busyAction)} onClick={() => void createSession()}><ClipboardCheck size={17} />{busyAction === 'Creating session' ? 'Creating…' : 'Start import session'}</button>}</div>}
+          {session ? <div className="data-manager-session-strip"><div><span className="data-manager-session-id">ACTIVE SESSION</span><b>{session.id}</b></div><span className={`data-manager-status status-${sessionStatus || 'draft'}`}>{displayStatus(session.status)}</span><button className={`data-manager-log-toggle ${logOpen ? 'is-open' : ''}`} aria-expanded={logOpen} onClick={() => setLogOpen(open => !open)}><ScrollText size={14} />Session log{logOpen && !sessionLogQuery.loading && !sessionLogQuery.error ? ` · ${logEvents.length}` : ''}{logOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>{uploadAllowed && <button className="data-manager-link-button" onClick={resetSession}>Start another <ArrowRight size={14} /></button>}</div> : <div className="data-manager-start-row"><span><Info size={15} />Create a session to reserve an auditable import workspace.</span>{uploadAllowed && <button className="data-manager-primary-button" disabled={!canStartSession || Boolean(busyAction)} onClick={() => void createSession()}><ClipboardCheck size={17} />{busyAction === 'Creating session' ? 'Creating…' : 'Start import session'}</button>}</div>}
           {!uploadAllowed && <p className="data-manager-permission-note"><LockKeyhole size={14} />Upload and commit actions require admin, actuary, or model_developer access.</p>}
         </section>
 
         {session && <>
+          {logOpen && <section className="data-manager-card data-manager-log-card">
+            <div className="data-manager-card-heading"><div><span className="data-manager-step-label">SESSION LOG</span><h2>Import session log</h2><p>Governed steps recorded by the backend for <strong>{session.id}</strong>: open, upload, mapping, validation, and commit.</p></div><button className="data-manager-icon-button" onClick={sessionLogQuery.refetch} aria-label="Refresh session log"><RefreshCw size={15} /></button></div>
+            {sessionLogQuery.loading && <div className="data-manager-loading"><RefreshCw size={15} className="data-manager-spin" />Loading session log…</div>}
+            {sessionLogQuery.error && <div className="data-manager-inline-error"><AlertCircle size={14} />Could not load the session log: {sessionLogQuery.error.message}</div>}
+            {!sessionLogQuery.loading && !sessionLogQuery.error && logEvents.length === 0 && <div className="data-manager-empty"><ScrollText size={18} /><span>No log events were recorded for this session yet.</span></div>}
+            {logEvents.length > 0 && <>
+              <div className="data-manager-preview-meta"><span><b>{logEvents.length}</b> events</span><span><b>{logEvents.filter(event => logLevelOf(event) === 'warning').length}</b> warnings</span><span><b>{logEvents.filter(event => logLevelOf(event) === 'error').length}</b> errors</span></div>
+              <ol className="data-manager-log-timeline">{logEvents.map((event, index) => { const time = logTimeOf(event); return <li key={String(event.id ?? `${event.action ?? 'event'}-${index}`)} className={`log-${logLevelOf(event)}`}><i className="data-manager-log-dot" aria-hidden="true" /><div><b>{logActionOf(event)}</b><p>{logSummaryOf(event)}</p><small>{time ? formatDate(time) : 'Time not recorded'} · actor {logActorOf(event)}</small></div></li> })}</ol>
+            </>}
+            <p className="data-manager-history-note"><History size={13} />Sourced live from GET /v1/import-sessions/{'{session_id}'}/log.</p>
+          </section>}
           <section className="data-manager-card">
             <div className="data-manager-card-heading"><div><span className="data-manager-step-label">STEP 02</span><h2>Upload source file</h2><p>Attach the source file to <strong>{session.id}</strong>. Original files remain linked to the import session.</p></div><CloudUpload size={22} className="data-manager-muted-icon" /></div>
             {uploadAllowed && <label className={`data-manager-dropzone ${file ? 'has-file' : ''}`} htmlFor="data-manager-file"><input id="data-manager-file" type="file" accept=".csv,.tsv,.xlsx,.parquet" disabled={Boolean(busyAction)} onChange={event => setFile(event.target.files?.[0] ?? null)} /><FileSpreadsheet size={25} /><span>{file ? file.name : sessionFileName ?? 'Choose CSV, TSV, XLSX, or Parquet'}</span><small>{file ? `${Math.max(1, Math.round(file.size / 1024))} KB · ready to upload` : 'Use a source export with stable column headers.'}</small></label>}
@@ -557,6 +781,13 @@ export function DataManager({ initialCategory = 'liability_inforce' }: { initial
             {columns.length > 0 && <>
               <div className="data-manager-preview-meta"><span><b>{previewQuery.data?.total_rows ?? previewQuery.data?.row_count ?? '—'}</b> source rows</span><span><b>{columns.length}</b> detected columns</span><span><b>{issues.length}</b> current issues</span></div>
               <div className="data-manager-table-wrap"><table className="data-manager-table"><thead><tr>{columns.map(column => <th key={column.name}>{column.name}</th>)}</tr></thead><tbody>{rows.length ? rows.map((row, rowIndex) => <tr key={`preview-${rowIndex}`}>{row.map((value, columnIndex) => <td key={`${rowIndex}-${columnIndex}`}>{value}</td>)}</tr>) : <tr><td colSpan={columns.length}>No sample rows returned by the API.</td></tr>}</tbody></table></div>
+              {kind === 'liability_inforce' && <section className={`data-manager-product-checks ${productPreviewErrors.length ? 'has-findings' : ''}`} aria-label={`${productContext} preview checks`}>
+                <div><h3>{productContext} preview checks</h3><span>{(previewQuery.data?.rows ?? previewQuery.data?.sample_rows ?? []).length} preview rows checked</span></div>
+                <p>Advisory checks only. They cover the preview rows, not the full upload; backend validation remains authoritative.</p>
+                {productPreviewErrors.length
+                  ? <ul role="status">{productPreviewErrors.slice(0, 8).map((finding, index) => <li key={`${finding.row ?? 'mapping'}-${finding.field}-${index}`}><b>{finding.row == null ? finding.field : `Preview row ${finding.row} · ${finding.field}`}</b><span>{finding.message}</span></li>)}</ul>
+                  : <div className="data-manager-product-checks-ok" role="status">No product schema issues found in the preview.</div>}
+              </section>}
               <div className="data-manager-mapping"><div className="data-manager-subheading"><h3>Column mapping</h3><span>Use the backend schema names for destination fields.</span></div>
                 {mappingProfilesQuery.error && <div className="data-manager-inline-error"><AlertCircle size={14} />Could not load mapping profiles: {mappingProfilesQuery.error.message}</div>}
                 <div className="data-manager-profile-row"><label>Reuse profile<select value={mappingProfileId} onChange={event => { const profileId = event.target.value; setMappingProfileId(profileId); const profile = mappingProfiles.find(item => item.id === profileId); if (profile) setMapping(Object.fromEntries(profile.fields.map(field => [field.source_column, field.target_field]))) }}><option value="">Map columns manually</option>{mappingProfiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label><label>Save current mapping as<input value={mappingProfileName} onChange={event => setMappingProfileName(event.target.value)} placeholder="Mapping profile name" /></label><button className="data-manager-secondary-button" disabled={!mappingProfileName.trim() || Boolean(busyAction)} onClick={() => void saveMappingProfile()}>{busyAction === 'Saving mapping profile' ? 'Saving…' : 'Save profile'}</button></div>

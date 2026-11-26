@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Archive,
+  ArrowRight,
   ArrowDownUp,
   Box,
+  Boxes,
   ChevronDown,
   Filter,
   Grid2X2,
@@ -11,13 +13,17 @@ import {
   Star,
   UserRound,
   UsersRound,
+  X,
 } from 'lucide-react'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { IllustrativeBadge } from '../../components/ui/IllustrativeBadge'
+import { useFocusTrap } from '../../components/ui/useFocusTrap'
 import { useApi } from '../../api/ApiProvider'
-import { canImportData } from '../../api/permissions'
+import { canWriteRegistries } from '../../api/permissions'
 import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
+import { FALLBACK_PRODUCTS } from '../../api/products'
+import { ProductCatalog } from './ProductCatalog'
 import './model-library.css'
 
 const ownerColors = {
@@ -31,7 +37,7 @@ const ownerColors = {
 export function ModelLibrary({ query, onNotify, onOpenModel }) {
   const { projectId, activeProduct, setActiveProduct, systemStatus } = useWorkspace()
   const { request, user } = useApi()
-  const canCreateModel = canImportData(user?.roles ?? [])
+  const canCreateModel = canWriteRegistries(user?.roles ?? [])
   const catalogQuery = useApiQuery(projectId ? `/v1/projects/${projectId}/models` : null)
   const apiModels = catalogQuery.data?.models ?? []
   const modelRecords = apiModels.map((item) => {
@@ -48,9 +54,13 @@ export function ModelLibrary({ query, onNotify, onOpenModel }) {
       isOwned: Boolean(item.owner?.is_current_user || (user && item.owner?.id === user.id)),
     }
   })
-  const products = catalogQuery.data?.products?.length
+  const discoveredProducts = catalogQuery.data?.products?.length
     ? catalogQuery.data.products
-    : (systemStatus?.engine.products ?? []).map(code => ({ code }))
+    : (systemStatus?.engine.products?.length ? systemStatus.engine.products : FALLBACK_PRODUCTS).map(code => ({ code }))
+  const products = [
+    ...FALLBACK_PRODUCTS.map(code => discoveredProducts.find(product => product.code === code) ?? { code }),
+    ...discoveredProducts.filter(product => !FALLBACK_PRODUCTS.includes(product.code)),
+  ]
   const counts = catalogQuery.data?.counts ?? { all: apiModels.length, owned: 0, shared: 0 }
   const tabItems = [{ label: 'All', count: counts.all }, { label: 'Owned', count: counts.owned }, { label: 'Shared', count: counts.shared }]
   const product = activeProduct === 'All' ? 'All products' : activeProduct
@@ -61,11 +71,34 @@ export function ModelLibrary({ query, onNotify, onOpenModel }) {
   const [favorites, setFavorites] = useState([])
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [catalogOpen, setCatalogOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newProductCode, setNewProductCode] = useState('')
   const [newDescription, setNewDescription] = useState('')
   const [createBusy, setCreateBusy] = useState(false)
   const [createError, setCreateError] = useState('')
+  const createDialogRef = useRef(null)
+  const createNameRef = useRef(null)
+  useFocusTrap(createDialogRef, createOpen)
+
+  useEffect(() => {
+    if (createOpen) createNameRef.current?.focus()
+  }, [createOpen])
+
+  useEffect(() => {
+    if (!createOpen) return
+    const handleKeyDown = event => {
+      if (event.key === 'Escape' && !createBusy) setCreateOpen(false)
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [createOpen, createBusy])
+
+  const openCreateDialog = () => {
+    setCreateError('')
+    setNewProductCode(products.some(item => item.code === activeProduct) ? activeProduct : '')
+    setCreateOpen(true)
+  }
 
   const normalizedQuery = query.trim().toLowerCase()
   const visibleModels = modelRecords
@@ -117,6 +150,8 @@ export function ModelLibrary({ query, onNotify, onOpenModel }) {
     }
   }
 
+  if (catalogOpen) return <ProductCatalog onBack={() => setCatalogOpen(false)} onNotify={onNotify} />
+
   return (
     <div className="model-library flex flex-col gap-4">
       <div className="model-library-tabs flex min-h-12 items-center justify-between gap-4 max-[760px]:items-start max-[760px]:flex-col max-[760px]:gap-2">
@@ -135,7 +170,8 @@ export function ModelLibrary({ query, onNotify, onOpenModel }) {
         </div>
 
         <div className="model-filter-actions flex items-center gap-2.5 max-[760px]:w-full max-[760px]:justify-end">
-          {canCreateModel && <button className="model-open-button" onClick={() => setCreateOpen(true)}><Plus size={15} />Create model</button>}
+          <button type="button" className="model-create-button" onClick={() => setCatalogOpen(true)}><Boxes size={17} /><span>Product catalog</span></button>
+          {canCreateModel && <button className="model-create-button" onClick={openCreateDialog}><Plus size={17} /><span>Create model</span><ArrowRight className="model-create-arrow" size={15} /></button>}
           <label className="model-product-filter flex min-w-[206px] items-center gap-2 max-[760px]:min-w-0">
             <span className="sr-only">Filter by product</span>
             <select
@@ -259,14 +295,56 @@ export function ModelLibrary({ query, onNotify, onOpenModel }) {
           {visibleModels.length} of {counts.all} models · select Open model to enter the architecture workspace
         </p>
       </section>
-      {createOpen && <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/40 p-4" onClick={() => setCreateOpen(false)}>
-        <form className="flex w-full max-w-lg flex-col gap-3 rounded-xl bg-white p-5 shadow-xl" onSubmit={createModel} onClick={event => event.stopPropagation()}>
-          <div><h2 className="text-lg font-bold text-[#101b37]">Create model</h2><p className="text-xs text-[#71809f]">Creates an empty model shell. Create a draft version next.</p></div>
-          <label className="grid gap-1 text-xs">Name<input required maxLength={255} value={newName} onChange={event => setNewName(event.target.value)} /></label>
-          <label className="grid gap-1 text-xs">Product code<input required maxLength={50} value={newProductCode} onChange={event => setNewProductCode(event.target.value)} placeholder="e.g. SPIA" /></label>
-          <label className="grid gap-1 text-xs">Description<textarea value={newDescription} onChange={event => setNewDescription(event.target.value)} /></label>
-          {createError && <p role="alert" className="text-xs text-red-700">{createError}</p>}
-          <div className="flex justify-end gap-2"><button type="button" className="model-open-button" onClick={() => setCreateOpen(false)}>Cancel</button><button type="submit" className="model-open-button" disabled={createBusy || !newName.trim() || !newProductCode.trim()}>{createBusy ? 'Creating…' : 'Create model'}</button></div>
+      {createOpen && <div
+        className="model-create-overlay"
+        onClick={event => {
+          if (event.target === event.currentTarget && !createBusy) setCreateOpen(false)
+        }}
+      >
+        <form
+          ref={createDialogRef}
+          className="model-create-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-model-title"
+          aria-describedby="create-model-help"
+          tabIndex={-1}
+          onSubmit={createModel}
+          onClick={event => event.stopPropagation()}
+        >
+          <header className="model-create-dialog-header">
+            <span className="model-create-dialog-icon"><Box size={21} /></span>
+            <div>
+              <span className="model-create-eyebrow">MODEL SETUP</span>
+              <h2 id="create-model-title">Create a model</h2>
+              <p id="create-model-help">Start with the model identity. You can define its first draft version next.</p>
+            </div>
+            <button type="button" className="model-create-close" aria-label="Close create model dialog" disabled={createBusy} onClick={() => setCreateOpen(false)}><X size={18} /></button>
+          </header>
+          <div className="model-create-next-step"><span>Next step</span><b>Create and configure a draft version</b></div>
+          <div className="model-create-fields">
+            <label htmlFor="create-model-name">Model name <span>Required</span>
+              <input ref={createNameRef} id="create-model-name" required maxLength={255} value={newName} onChange={event => setNewName(event.target.value)} placeholder="e.g. FIA Accumulation Model" />
+              <small>Choose a clear name your team can identify in the model library.</small>
+            </label>
+            <label htmlFor="create-model-product">Product <span>Required</span>
+              <select id="create-model-product" required value={newProductCode} onChange={event => setNewProductCode(event.target.value)}>
+                <option value="">Select a product</option>
+                {products.map(item => <option key={item.code} value={item.code}>{item.code}</option>)}
+              </select>
+              <small>Sets the product context for the model and its future versions.</small>
+            </label>
+            <label htmlFor="create-model-description">Description <span>Optional</span>
+              <textarea id="create-model-description" rows={3} maxLength={2000} value={newDescription} onChange={event => setNewDescription(event.target.value)} placeholder="What is this model designed to calculate?" />
+            </label>
+          </div>
+          {createError && <p role="alert" className="model-create-error">{createError}</p>}
+          <footer className="model-create-dialog-footer">
+            <button type="button" className="model-create-cancel" disabled={createBusy} onClick={() => setCreateOpen(false)}>Cancel</button>
+            <button type="submit" className="model-create-submit" disabled={createBusy || !newName.trim() || !newProductCode.trim()}>
+              {createBusy ? 'Creating model…' : <>Create model <ArrowRight size={16} /></>}
+            </button>
+          </footer>
         </form>
       </div>}
     </div>

@@ -30,10 +30,12 @@ import { StatusBadge } from '../../components/ui/StatusBadge'
 import { useApi } from '../../api/ApiProvider'
 import { useApiQuery } from '../../api/useApiQuery'
 import { useWorkspace } from '../../api/WorkspaceContext'
+import { getProductOutputs } from '../../data/productOutputs'
 import { IllustrativeBadge } from '../../components/ui/IllustrativeBadge'
+import { RollforwardPanel, ValuationDetailPanel } from '../../components/valuation/ValuationPanels'
 import './results-explorer.css'
 
-const resultTabs = ['Results Explorer', 'Run History', 'Compare runs', 'Driver / Variance']
+const resultTabs = ['Results Explorer', 'Run History', 'Compare runs', 'Driver / Variance', 'Valuation & Rollforward']
 
 export function ResultsExplorer({ onNotify, onCompareChange }) {
   const { projectId, activeProduct } = useWorkspace()
@@ -146,7 +148,7 @@ export function ResultsExplorer({ onNotify, onCompareChange }) {
             <>
               {summaryQuery.error && <section className="result-panel rounded-[10px] bg-white p-4" role="alert">Could not load the selected run summary: {summaryQuery.error.message}</section>}
               {aggregateQuery.error && <section className="result-panel rounded-[10px] bg-white p-4" role="alert">Could not load the selected run aggregates: {aggregateQuery.error.message}</section>}
-              <ExplorerView metric={metric} setMetric={setMetric} run={selectedRun} summary={summary} aggregate={aggregate} summaryLoading={summaryQuery.loading} aggregateLoading={aggregateQuery.loading} comparison={comparison} formatValue={formatValue} onNotify={onNotify} includePartial={!selectedPartialNeedsApproval} showMygaMetrics={showMygaMetrics} />
+              <ExplorerView metric={metric} setMetric={setMetric} run={selectedRun} product={selectedProduct} summary={summary} aggregate={aggregate} summaryLoading={summaryQuery.loading} aggregateLoading={aggregateQuery.loading} comparison={comparison} formatValue={formatValue} onNotify={onNotify} includePartial={!selectedPartialNeedsApproval} showMygaMetrics={showMygaMetrics} />
             </>
           )}
           {view === 'Run History' && <RunHistoryView projectId={projectId} onSelect={(run) => { setRunId(run.id); setView('Results Explorer') }} scenarioName={scenarioName} statusText={statusText} />}
@@ -183,6 +185,14 @@ export function ResultsExplorer({ onNotify, onCompareChange }) {
             />
           )}
           {view === 'Driver / Variance' && <DriverVarianceView comparison={comparison} comparisonLoading={comparisonQuery.loading} comparisonError={comparisonQuery.error} formatValue={formatValue} />}
+          {view === 'Valuation & Rollforward' && (selectedRun ? (
+            <section className="flex min-w-0 flex-col gap-3.5">
+              <ValuationDetailPanel runId={selectedRun.id} />
+              <RollforwardPanel runId={selectedRun.id} />
+            </section>
+          ) : (
+            <section className="result-panel rounded-[10px] bg-white p-4">Select a run with available results to load its valuation detail and rollforward attribution.</section>
+          ))}
         </main>
 
         {view !== 'Compare setup' && view !== 'Compare results' && <aside className="results-right-rail flex flex-col gap-3.5">
@@ -194,10 +204,12 @@ export function ResultsExplorer({ onNotify, onCompareChange }) {
     </div>
   )
 }
-function ExplorerView({ metric, setMetric, run, summary, aggregate, summaryLoading, aggregateLoading, comparison, formatValue, onNotify, includePartial, showMygaMetrics }) {
+function ExplorerView({ metric, setMetric, run, product, summary, aggregate, summaryLoading, aggregateLoading, comparison, formatValue, onNotify, includePartial, showMygaMetrics }) {
   const variables = aggregate?.variables ?? []
   const needle = metric.toLowerCase().replace(/[^a-z]/g, '')
-  const selectedVariable = variables.find((item) => `${item.name} ${item.display_name}`.toLowerCase().replace(/[^a-z]/g, '').includes(needle)) ?? variables[0]
+  const selectedVariable = variables.find(item => item.name === metric)
+    ?? variables.find((item) => `${item.name} ${item.display_name}`.toLowerCase().replace(/[^a-z]/g, '').includes(needle))
+    ?? variables[0]
   const series = (aggregate?.rows ?? []).map((row) => ({ year: row.period_label ?? row.period, value: Number(row.values?.[selectedVariable?.name]) })).filter((point) => Number.isFinite(point.value))
   const number = (value) => value == null ? '—' : formatValue(value, selectedVariable?.unit)
   return (
@@ -221,8 +233,8 @@ function ExplorerView({ metric, setMetric, run, summary, aggregate, summaryLoadi
           return <SmallMetric key={key} icon={<Target size={20} />} label={label} value={resolvedValue == null ? '—' : formatValue(resolvedValue)} detail={summary?.results_available ? key.replaceAll('_', ' ') : summaryLoading ? 'Loading run summary' : 'Unavailable in this run summary'} />
         })}
       </section>}
-      <ProjectionCard metric={metric} setMetric={setMetric} run={run} series={series} selectedVariable={selectedVariable} loading={aggregateLoading} formatValue={number} onNotify={onNotify} />
-      {run && <PolicyResultsView key={run.id} run={run} includePartial={includePartial} />}
+      <ProjectionCard metric={metric} setMetric={setMetric} variables={variables} product={product} run={run} series={series} selectedVariable={selectedVariable} loading={aggregateLoading} formatValue={number} onNotify={onNotify} />
+      {run && <PolicyResultsView key={run.id} run={run} product={product} includePartial={includePartial} />}
       <DriverContribution summary={summary} comparison={comparison} formatValue={formatValue} />
     </>
   )
@@ -265,18 +277,22 @@ function SmallMetric({ icon, label, value, detail }) {
   )
 }
 
-function ProjectionCard({ metric, setMetric, run, series, selectedVariable, loading, formatValue, onNotify }) {
+function ProjectionCard({ metric, setMetric, variables, product, run, series, selectedVariable, loading, formatValue, onNotify }) {
   const first = series[0]?.value
   const last = series[series.length - 1]?.value
   const delta = first != null && last != null ? last - first : null
   const percent = first && delta != null ? delta / first * 100 : null
+  const isIndexedProduct = product === 'FIA' || product === 'RILA'
+  const segmentOutputNames = new Set(getProductOutputs(product).filter(output => output.group === 'segment').map(output => output.variable_name))
+  const portfolioVariables = variables.filter(variable => !segmentOutputNames.has(variable.name))
+  const segmentVariables = variables.filter(variable => segmentOutputNames.has(variable.name))
   return (
     <section className="result-panel rounded-[10px] bg-white p-[18px]">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div><h2 className="text-[17px] font-bold text-[#07112f]">{selectedVariable?.display_name ?? metric}</h2><p className="mt-1 text-[11px] text-[#71809f]">{run?.name ?? 'No run selected'} · {selectedVariable ? `${selectedVariable.unit ?? 'value'} by projection period` : 'Projection data supplied by the selected run'}</p></div>
         <div className="flex items-center gap-2">
           <label className="sr-only" htmlFor="result-metric">Metric</label>
-          <select className="result-chart-select" id="result-metric" onChange={(event) => setMetric(event.target.value)} value={metric}><option>Net reserve</option><option>Policy cash flow</option><option>Reserve change</option></select>
+          <select className="result-chart-select" id="result-metric" aria-label="Select output variable" onChange={(event) => setMetric(event.target.value)} value={selectedVariable?.name ?? ''} disabled={!variables.length}>{isIndexedProduct ? <><optgroup label="Portfolio variables">{portfolioVariables.map(variable => <option key={variable.name} value={variable.name}>{variable.display_name ?? variable.name}</option>)}</optgroup><optgroup label="Segment variables">{segmentVariables.map(variable => <option key={variable.name} value={variable.name}>{variable.display_name ?? variable.name}</option>)}</optgroup></> : variables.map(variable => <option key={variable.name} value={variable.name}>{variable.display_name ?? variable.name}</option>)}</select>
           <span className="result-chart-kind"><LineChart size={16} />Line chart</span>
           <button aria-label="More chart options" className="result-chart-more" onClick={() => onNotify('Additional chart options are not available in the current backend.') }><MoreVertical size={19} /></button>
         </div>
@@ -413,7 +429,7 @@ function ExploreLinks({ setView, onNotify }) {
   )
 }
 
-function PolicyResultsView({ run, includePartial }) {
+function PolicyResultsView({ run, product, includePartial }) {
   const [draftFilters, setDraftFilters] = useState({ policyId: '', variable: '', monthFrom: '', monthTo: '' })
   const [filters, setFilters] = useState(draftFilters)
   const [offset, setOffset] = useState(0)
@@ -427,6 +443,8 @@ function PolicyResultsView({ run, includePartial }) {
   const rows = resultQuery.data?.rows ?? []
   const total = resultQuery.data?.total ?? 0
   const pageSize = resultQuery.data?.limit ?? 50
+  const indexedProduct = product === 'FIA' || product === 'RILA'
+  const hasSegmentAttribution = rows.some(row => row.segment_id != null || row.strategy_type != null || row.index_code != null)
   const applyFilters = event => {
     event.preventDefault()
     setOffset(0)
@@ -447,7 +465,8 @@ function PolicyResultsView({ run, includePartial }) {
       {resultQuery.loading && <p role="status">Loading policy rows…</p>}
       {resultQuery.error && <p role="alert">Could not load policy rows: {resultQuery.error.message}</p>}
       {resultQuery.data && <p className="text-xs text-[#71809f]">Backend completeness: {resultQuery.data.complete ? 'complete' : 'incomplete'} · Showing {rows.length ? offset + 1 : 0}–{offset + rows.length} of {total}</p>}
-      {!resultQuery.loading && !resultQuery.error && includePartial && rows.length > 0 && <div className="result-row-table-wrap"><table><thead><tr><th>Policy</th><th>Month</th><th>Year</th><th>Period end</th><th>Variable</th><th>Value</th><th>Unit</th></tr></thead><tbody>{rows.map((row, index) => <tr key={`${row.policy_id}-${row.month}-${row.variable}-${index}`}><td>{row.policy_id}</td><td>{row.month}</td><td>{row.projection_year}</td><td>{row.period_end_date}</td><td>{row.variable}</td><td>{row.value == null ? '—' : new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 }).format(row.value)}</td><td>{row.unit}</td></tr>)}</tbody></table></div>}
+      {indexedProduct && resultQuery.data && !hasSegmentAttribution && <p role="status">Segment, strategy, and index attribution are not included in this backend results response.</p>}
+      {!resultQuery.loading && !resultQuery.error && includePartial && rows.length > 0 && <div className="result-row-table-wrap"><table><thead><tr><th>Policy</th><th>Month</th><th>Year</th><th>Period end</th><th>Variable</th>{indexedProduct && <><th>Segment</th><th>Strategy</th><th>Index</th></>}<th>Value</th><th>Unit</th></tr></thead><tbody>{rows.map((row, index) => <tr key={`${row.policy_id}-${row.month}-${row.variable}-${index}`}><td>{row.policy_id}</td><td>{row.month}</td><td>{row.projection_year}</td><td>{row.period_end_date}</td><td>{row.variable}</td>{indexedProduct && <><td>{row.segment_id ?? '—'}</td><td>{row.strategy_type ?? '—'}</td><td>{row.index_code ?? '—'}</td></>}<td>{row.value == null ? '—' : new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 }).format(row.value)}</td><td>{row.unit}</td></tr>)}</tbody></table></div>}
       {!resultQuery.loading && !resultQuery.error && includePartial && resultQuery.data && !rows.length && <p>No policy rows match the current filters.</p>}
       {includePartial && total > pageSize && <div className="result-row-pagination"><button disabled={offset === 0 || resultQuery.loading} onClick={() => setOffset(Math.max(0, offset - pageSize))}>Previous page</button><span>Page {Math.floor(offset / pageSize) + 1} of {Math.ceil(total / pageSize)}</span><button disabled={offset + pageSize >= total || resultQuery.loading} onClick={() => setOffset(offset + pageSize)}>Next page</button></div>}
     </section>

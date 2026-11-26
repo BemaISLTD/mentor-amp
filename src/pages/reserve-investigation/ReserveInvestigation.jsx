@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import './reserve-investigation.css'
 import { useApiQuery } from '../../api/useApiQuery'
+import { RollforwardPanel, ValuationDetailPanel } from '../../components/valuation/ValuationPanels'
 import { useWorkspace } from '../../api/WorkspaceContext'
 
 const EMPTY_RUNS = []
@@ -525,6 +526,13 @@ function LiveInvestigationRunSelector({ onNotify, onOpenTrace }) {
             </div>
             <div className="investigation-target-footer"><button className="investigation-cancel-button" onClick={() => { setPolicy(''); onNotify('Investigation target cleared') }}>Clear target</button><div><button className="investigation-open-trace" disabled={!canOpenTrace} onClick={() => onOpenTrace({run:selectedRun, policyId:policy.trim(), month, variable, depth:traceDepth, includePartial: isPartialRun && includePartial})}><Play size={17}/>Open Trace Explorer</button><small>{canOpenTrace ? `Ready to trace ${variable} for policy ${policy.trim()}.${isPartialRun ? ' Incomplete run data is included.' : ''}` : 'Select a traced policy, published output, and valid month to continue.'}</small></div></div>
           </section>
+          {selectedRun && <details className="vp-collapse investigation-governance">
+            <summary>Run governance — valuation &amp; rollforward<small>Backend valuation detail and CONV-05 continuity verification for the selected run</small></summary>
+            <div className="vp-collapse-body">
+              <ValuationDetailPanel runId={selectedRun.id} />
+              <RollforwardPanel runId={selectedRun.id} />
+            </div>
+          </details>}
         </main>
         <aside className="investigation-availability-panel"><section className="investigation-trace-availability"><header><Database size={29}/><div><h3>Trace availability</h3><p>Availability is queried from captured run data.</p></div></header>
           {policiesQuery.loading ? <div className="investigation-no-trace-banner"><Activity size={22}/><div><b>Checking selected run</b><small>Loading trace metadata from the backend.</small></div></div> : hasTrace ? <div className="investigation-selected-run-details"><div className="investigation-trace-captured-banner"><span><Check size={23}/></span><div><b>Trace captured for this run</b><small>{tracedPolicies.length} traced policies · {policiesQuery.data?.months ?? 0} projection months</small></div></div><dl><InvestigationRunDetail label="Run name" value={selectedRun?.name || selectedRun?.id || '—'}/><InvestigationRunDetail label="Project" value={project?.name || '—'}/><InvestigationRunDetail label="Model version" value={`${selectedRun?.model_version?.model_name ?? '—'} ${selectedRun?.model_version?.version_label ?? ''}`}/><InvestigationRunDetail label="Projection set" value={selectedRun?.projection_set?.name || '—'}/><InvestigationRunDetail label="Status" value={selectedRun?.status || '—'}/><InvestigationRunDetail label="Traced policies" value={tracedPolicies.length.toLocaleString()}/><InvestigationRunDetail label="Horizon" value={`${policiesQuery.data?.months ?? 0} months`}/><InvestigationRunDetail label="Completed" value={selectedRun?.completed_at ? new Date(selectedRun.completed_at).toLocaleString() : '—'}/></dl></div> : <div className="investigation-no-trace-banner"><AlertTriangle size={25}/><div><b>{policiesQuery.error ? 'Trace metadata unavailable' : 'Trace data not captured'}</b><small>{policiesQuery.error?.message || 'The backend reports no traced policies for this run.'}</small></div></div>}
